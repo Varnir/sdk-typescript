@@ -1,0 +1,382 @@
+[
+ {
+  "name": "EVM strong: same first 3 and last 4",
+  "network": "sep",
+  "candidate": "0x123fffffffffffffffffffffffffffffffff5678",
+  "known": [
+   "0x1234567890abcdef1234567890abcdef12345678"
+  ],
+  "expect": {
+   "of": "0x1234567890abcdef1234567890abcdef12345678",
+   "level": "strong",
+   "start": 3,
+   "end": 4
+  }
+ },
+ {
+  "name": "EVM case-insensitive: upper-case lookalike still strong",
+  "network": "sep",
+  "candidate": "0x123FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF5678",
+  "known": [
+   "0x1234567890abcdef1234567890abcdef12345678"
+  ],
+  "expect": {
+   "of": "0x1234567890abcdef1234567890abcdef12345678",
+   "level": "strong",
+   "start": 3,
+   "end": 4
+  }
+ },
+ {
+  "name": "EVM identical (different case) is the same address, not a lookalike",
+  "network": "sep",
+  "candidate": "0x1234567890ABCDEF1234567890ABCDEF12345678",
+  "known": [
+   "0x1234567890abcdef1234567890abcdef12345678"
+  ],
+  "expect": null
+ },
+ {
+  "name": "EVM 3+3 is only weak",
+  "network": "sep",
+  "candidate": "0x123fffffffffffffffffffffffffffffffffe678",
+  "known": [
+   "0x1234567890abcdef1234567890abcdef12345678"
+  ],
+  "expect": {
+   "of": "0x1234567890abcdef1234567890abcdef12345678",
+   "level": "weak",
+   "start": 3,
+   "end": 3
+  }
+ },
+ {
+  "name": "EVM 2+4 is only weak",
+  "network": "sep",
+  "candidate": "0x12efffffffffffffffffffffffffffffffff5678",
+  "known": [
+   "0x1234567890abcdef1234567890abcdef12345678"
+  ],
+  "expect": {
+   "of": "0x1234567890abcdef1234567890abcdef12345678",
+   "level": "weak",
+   "start": 2,
+   "end": 4
+  }
+ },
+ {
+  "name": "EVM 2+1 is nothing",
+  "network": "sep",
+  "candidate": "0x12efffffffffffffffffffffffffffffffffeee8",
+  "known": [
+   "0x1234567890abcdef1234567890abcdef12345678"
+  ],
+  "expect": null
+ },
+ {
+  "name": "EVM first 3 only is nothing",
+  "network": "sep",
+  "candidate": "0x123fffffffffffffffffffffffffffffffffabcd",
+  "known": [
+   "0x1234567890abcdef1234567890abcdef12345678"
+  ],
+  "expect": null
+ },
+ {
+  "name": "EVM picks the strongest of several",
+  "network": "sep",
+  "candidate": "0x123fffffffffffffffffffffffffffffffff5678",
+  "known": [
+   "0x12eaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa5678",
+   "0x1234567890abcdef1234567890abcdef12345678"
+  ],
+  "expect": {
+   "of": "0x1234567890abcdef1234567890abcdef12345678",
+   "level": "strong",
+   "start": 3,
+   "end": 4
+  }
+ },
+ {
+  "name": "a candidate equal to ANY known address is known, not a lookalike",
+  "network": "sep",
+  "candidate": "0x1234567890abcdef1234567890abcdef12345678",
+  "known": [
+   "0x123fffffffffffffffffffffffffffffffff5678",
+   "0x1234567890abcdef1234567890abcdef12345678"
+  ],
+  "expect": null
+ },
+ {
+  "name": "Tron strong",
+  "network": "niles",
+  "candidate": "TJRaxxxxxxxxxxxxxxxxxxxxxxxxxxRTv8",
+  "known": [
+   "TJRabPrwbZy45sbavfcjinPJC18kjpRTv8"
+  ],
+  "expect": {
+   "of": "TJRabPrwbZy45sbavfcjinPJC18kjpRTv8",
+   "level": "strong",
+   "start": 3,
+   "end": 4
+  }
+ },
+ {
+  "name": "Tron: a case-only change inside the matched ends is still caught (a person can't tell JRA from JRa): strong",
+  "network": "niles",
+  "candidate": "TJRAxxxxxxxxxxxxxxxxxxxxxxxxxxRTv8",
+  "known": [
+   "TJRabPrwbZy45sbavfcjinPJC18kjpRTv8"
+  ],
+  "expect": {
+   "of": "TJRabPrwbZy45sbavfcjinPJC18kjpRTv8",
+   "level": "strong",
+   "start": 3,
+   "end": 4
+  }
+ },
+ {
+  "name": "Tron identical is known",
+  "network": "niles",
+  "candidate": "TJRabPrwbZy45sbavfcjinPJC18kjpRTv8",
+  "known": [
+   "TJRabPrwbZy45sbavfcjinPJC18kjpRTv8"
+  ],
+  "expect": null
+ },
+ {
+  "name": "bech32 strong (the leading tb1q is not counted)",
+  "network": "btc-signet",
+  "candidate": "tb1q0jjqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqtnty",
+  "known": [
+   "tb1q0jj03gj0xpnj654wjec0k7sr806g4j98y5tnty"
+  ],
+  "expect": {
+   "of": "tb1q0jj03gj0xpnj654wjec0k7sr806g4j98y5tnty",
+   "level": "strong",
+   "start": 3,
+   "end": 4
+  }
+ },
+ {
+  "name": "bech32 all-uppercase still matches (case-insensitive)",
+  "network": "btc-signet",
+  "candidate": "TB1Q0JJQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQTNTY",
+  "known": [
+   "tb1q0jj03gj0xpnj654wjec0k7sr806g4j98y5tnty"
+  ],
+  "expect": {
+   "of": "tb1q0jj03gj0xpnj654wjec0k7sr806g4j98y5tnty",
+   "level": "strong",
+   "start": 3,
+   "end": 4
+  }
+ },
+ {
+  "name": "bech32 sharing only the tb1q prefix is nothing",
+  "network": "btc-signet",
+  "candidate": "tb1qaaaaqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqzzzz",
+  "known": [
+   "tb1q0jj03gj0xpnj654wjec0k7sr806g4j98y5tnty"
+  ],
+  "expect": null
+ },
+ {
+  "name": "bech32 mixed case is not a valid address: nothing",
+  "network": "btc-signet",
+  "candidate": "tb1q0jJqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqtnty",
+  "known": [
+   "tb1q0jj03gj0xpnj654wjec0k7sr806g4j98y5tnty"
+  ],
+  "expect": null
+ },
+ {
+  "name": "legacy Bitcoin strong",
+  "network": "btc-signet",
+  "candidate": "mipcxxxxxxxxxxxxxxxxxxxxxxxxxxJRfn",
+  "known": [
+   "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn"
+  ],
+  "expect": {
+   "of": "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn",
+   "level": "strong",
+   "start": 3,
+   "end": 4
+  }
+ },
+ {
+  "name": "kinds never meet: a Tron candidate against an EVM-only known list",
+  "network": "niles",
+  "candidate": "TJRaxxxxxxxxxxxxxxxxxxxxxxxxxxRTv8",
+  "known": [
+   "0x1234567890abcdef1234567890abcdef12345678"
+  ],
+  "expect": null
+ },
+ {
+  "name": "an address of the wrong kind for the network is nothing",
+  "network": "sep",
+  "candidate": "TJRabPrwbZy45sbavfcjinPJC18kjpRTv8",
+  "known": [
+   "0x1234567890abcdef1234567890abcdef12345678"
+  ],
+  "expect": null
+ },
+ {
+  "name": "garbage is nothing",
+  "network": "sep",
+  "candidate": "not an address",
+  "known": [
+   "0x1234567890abcdef1234567890abcdef12345678"
+  ],
+  "expect": null
+ },
+ {
+  "name": "unknown network is nothing",
+  "network": "no-such-chain",
+  "candidate": "0x1234567890abcdef1234567890abcdef12345678",
+  "known": [
+   "0x1234567890abcdef1234567890abcdef12345678"
+  ],
+  "expect": null
+ },
+ {
+  "name": "invalid known entries are skipped",
+  "network": "sep",
+  "candidate": "0x123fffffffffffffffffffffffffffffffff5678",
+  "known": [
+   "junk",
+   "",
+   "0x1234567890abcdef1234567890abcdef12345678"
+  ],
+  "expect": {
+   "of": "0x1234567890abcdef1234567890abcdef12345678",
+   "level": "strong",
+   "start": 3,
+   "end": 4
+  }
+ },
+ {
+  "name": "no known addresses: nothing",
+  "network": "sep",
+  "candidate": "0x1234567890abcdef1234567890abcdef12345678",
+  "known": [],
+  "expect": null
+ },
+ {
+  "name": "an inbound-only attacker address is the CANDIDATE, checked against what the user paid: strong",
+  "network": "sep",
+  "candidate": "0x123fffffffffffffffffffffffffffffffff5678",
+  "known": [
+   "0x1234567890abcdef1234567890abcdef12345678"
+  ],
+  "expect": {
+   "of": "0x1234567890abcdef1234567890abcdef12345678",
+   "level": "strong",
+   "start": 3,
+   "end": 4
+  }
+ },
+ {
+  "name": "paying the real trusted address is clean (the attacker's dust address is never in the trusted list)",
+  "network": "sep",
+  "candidate": "0x1234567890abcdef1234567890abcdef12345678",
+  "known": [
+   "0x1234567890abcdef1234567890abcdef12345678"
+  ],
+  "expect": null
+ },
+ {
+  "name": "Tron: case-only change at the very end (v8 vs V8) is still strong",
+  "network": "niles",
+  "candidate": "TJRaxxxxxxxxxxxxxxxxxxxxxxxxxxRTV8",
+  "known": [
+   "TJRabPrwbZy45sbavfcjinPJC18kjpRTv8"
+  ],
+  "expect": {
+   "of": "TJRabPrwbZy45sbavfcjinPJC18kjpRTv8",
+   "level": "strong",
+   "start": 3,
+   "end": 4
+  }
+ },
+ {
+  "name": "Tron: the same address with only a case change is NOT the same address (strong, whole part)",
+  "network": "niles",
+  "candidate": "TJRAbPrwbZy45sbavfcjinPJC18kjpRTv8",
+  "known": [
+   "TJRabPrwbZy45sbavfcjinPJC18kjpRTv8"
+  ],
+  "expect": {
+   "of": "TJRabPrwbZy45sbavfcjinPJC18kjpRTv8",
+   "level": "strong",
+   "start": 33,
+   "end": 0
+  }
+ },
+ {
+  "name": "taproot (58 data characters) trusted, P2WPKH-length candidate sharing 3 + 4: caught across different lengths",
+  "network": "btc-signet",
+  "candidate": "tb1q0jjqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqtnty",
+  "known": [
+   "tb1p0jjzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzztnty"
+  ],
+  "expect": {
+   "of": "tb1p0jjzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzztnty",
+   "level": "strong",
+   "start": 3,
+   "end": 4
+  }
+ },
+ {
+  "name": "same compared part, different witness letter (tb1q vs tb1p): not the same address, strong",
+  "network": "btc-signet",
+  "candidate": "tb1qabcdabcdabcdabcdabcdabcdabcdabcdabcdab",
+  "known": [
+   "tb1pabcdabcdabcdabcdabcdabcdabcdabcdabcdab"
+  ],
+  "expect": {
+   "of": "tb1pabcdabcdabcdabcdabcdabcdabcdabcdabcdab",
+   "level": "strong",
+   "start": 38,
+   "end": 0
+  }
+ },
+ {
+  "name": "only the start matches, 6 characters: weak",
+  "network": "sep",
+  "candidate": "0x123456ffffffffffffffffffffffffffffffffff",
+  "known": [
+   "0x1234567890abcdef1234567890abcdef12345678"
+  ],
+  "expect": {
+   "of": "0x1234567890abcdef1234567890abcdef12345678",
+   "level": "weak",
+   "start": 6,
+   "end": 0
+  }
+ },
+ {
+  "name": "only the end matches, 6 characters: weak",
+  "network": "sep",
+  "candidate": "0xffffffffffffffffffffffffffffffffff345678",
+  "known": [
+   "0x1234567890abcdef1234567890abcdef12345678"
+  ],
+  "expect": {
+   "of": "0x1234567890abcdef1234567890abcdef12345678",
+   "level": "weak",
+   "start": 0,
+   "end": 6
+  }
+ },
+ {
+  "name": "5 characters at one end alone is nothing",
+  "network": "sep",
+  "candidate": "0x12345fffffffffffffffffffffffffffffffffff",
+  "known": [
+   "0x1234567890abcdef1234567890abcdef12345678"
+  ],
+  "expect": null
+ }
+]
