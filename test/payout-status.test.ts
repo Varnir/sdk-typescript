@@ -32,7 +32,7 @@ const pick = (v: ReturnType<typeof payoutStatus>) => [v.tone, v.label, v.final];
   is('refused payout, refunded', pick(done), ['failed', FAILED_REFUNDED_LABEL, true]);
   check('refunded keeps the refusal reason', /refused this send/.test(done.detail ?? ''), done.detail ?? '');
   is('accepted after all reads confirmed', pick(payoutStatus({status: 'confirmed', outcome: 'sent', kind: 'withdrawal', refundAt: '10:20 UTC'})), ['confirmed', 'Confirmed', true]);
-  is('confirmed with no outcome stays confirmed (review of #1148)', pick(payoutStatus({status: 'confirmed', kind: 'withdrawal', refundAt: '10:20 UTC'})), ['confirmed', 'Confirmed', true]);
+  is('confirmed with no outcome stays confirmed', pick(payoutStatus({status: 'confirmed', kind: 'withdrawal', refundAt: '10:20 UTC'})), ['confirmed', 'Confirmed', true]);
   is('a held payment stays held', pick(payoutStatus({status: 'pending', kind: 'withdrawal', hold: 'held', refundAt: '10:20 UTC'})), ['held', 'Held', false]);
   is('no refundAt: unchanged', pick(payoutStatus({status: 'pending', kind: 'withdrawal', refundAt: null})), ['pending', 'Pending', false]);
 }

@@ -116,6 +116,18 @@ try {
 
 See [the error taxonomy](https://docs.varnir.site/sdk/core-contract#6-error-taxonomy).
 
+### When to call again: `retryable`
+
+`retryable` on an error means the same call may be made again without checking
+anything. It is true on `NODE_UNREACHABLE` from a read, or before anything was
+sent. It is false when a write was submitted and nobody answered: a node may
+have committed it, and calling again signs a new transaction, which can pay
+twice. Check your balance or the ledger first. Three writes stay `true`,
+because repeating them is safe: `onboard`, `leaveTenant`, and
+`createInvoice` with a retry token (`fixedExpireAt`). An error raised after the
+call claimed a wallet is never retryable and names it in `walletId`: use that
+wallet, do not claim another.
+
 ### Verifying webhooks
 
 A webhook receiver needs only the signing secret

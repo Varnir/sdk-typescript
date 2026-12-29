@@ -30,7 +30,7 @@ function check(behaviour: string, ok: boolean, detail?: string) {
 }
 
 // Non-ASCII on purpose: the length is in BYTES.
-const MESSAGE = 'I control this account. — Adam, café ☕';
+const MESSAGE = 'I control this account. — Zoë, café ☕';
 
 check(
   'the signed text is the prefix, the UTF-8 byte length, then the message',

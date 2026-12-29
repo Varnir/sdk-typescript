@@ -26,7 +26,9 @@ import {provider} from './crypto-provider.js';
 
 export function signPayloadBase64(payload: unknown, privateKeyHex: string): string {
   const message = typeof payload === 'string' ? payload : JSON.stringify(payload);
-  return provider.sign(message, {pkcs8pem: privateKeyHex}, 'secp256k1');
+  // Trimmed: a key read from a file or secret with a trailing newline signs as before. sdk-web 2.7+ refuses any
+  // non-hex character (2.6 dropped a single trailing one).
+  return provider.sign(message, {pkcs8pem: privateKeyHex.trim()}, 'secp256k1');
 }
 
 /**
@@ -53,7 +55,7 @@ export function signPayloadBase64(payload: unknown, privateKeyHex: string): stri
 export function verifyPayloadBase64(payload: unknown, signatureBase64: string, publicKeyHex: string): boolean {
   try {
     const message = typeof payload === 'string' ? payload : JSON.stringify(payload);
-    return provider.verify(message, signatureBase64, {pkcs8pem: publicKeyHex}, 'secp256k1');
+    return provider.verify(message, signatureBase64, {pkcs8pem: publicKeyHex.trim()}, 'secp256k1');
   } catch {
     // An exception is never a valid auth result, and an uncaught throw on the
     // auth path would surface as a 500 rather than a clean rejection.

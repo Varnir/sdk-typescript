@@ -546,7 +546,8 @@ export class VarnirMarkets {
   /**
    * Posts a signed market order to every gateway's `POST /order`; accepted when at least one books it. A refusal is
    * the gateway's own words: thrown as it is when every gateway gave the same one (CONTRACT_REJECTED), PLAN_LIMIT for
-   * the open-orders plan cap. The hash is recomputed here and must match.
+   * the open-orders plan cap. None accepting and any gateway not answering is NODE_UNREACHABLE, not retryable: that
+   * one may have booked it, and placing the order again signs a second one (a plan cap another gave is its `cause`). The hash is recomputed here and must match.
    */
   async postOrder(signed: SignedMarketOrder): Promise<{acceptedBy: number}> {
     if (marketOrderHash(signed.order) !== signed.orderHash) throw new VarnirError('VALIDATION', 'orderHash does not match order');
@@ -580,10 +581,18 @@ export class VarnirMarkets {
     const acceptedBy = answers.filter((a) => a.ok).length;
     if (acceptedBy > 0) return {acceptedBy};
     const refused = answers.filter((a): a is {ok: false; reason: string; planLimit?: ReturnType<typeof parsePlanLimit>; transport: boolean} => !a.ok);
-    const plan = refused.find((a) => a.planLimit);
-    if (plan?.planLimit) throw new VarnirError('PLAN_LIMIT', plan.planLimit.error, {planLimit: plan.planLimit});
-    if (refused.every((a) => a.transport)) throw new VarnirError('NODE_UNREACHABLE', `No gateway answered the market order: ${refused.map((a) => a.reason).join('; ')}`);
-    const reasons = [...new Set(refused.filter((a) => !a.transport).map((a) => a.reason))];
+    if (refused.length === 0) throw new VarnirError('NODE_UNREACHABLE', 'No gateway to post the market order to.', {retryable: true});
+    const plan = refused.find((a) => a.planLimit)?.planLimit;
+    const planRefusal = plan ? new VarnirError('PLAN_LIMIT', plan.error, {planLimit: plan}) : undefined;
+    if (refused.some((a) => a.transport)) {
+      const reasons = refused.map((a) => a.reason).join('; ');
+      throw new VarnirError('NODE_UNREACHABLE', `The market order may be resting: not every gateway answered. Check your open orders before placing it again. ${reasons}`, {
+        retryable: false,
+        cause: planRefusal,
+      });
+    }
+    if (planRefusal) throw planRefusal;
+    const reasons = [...new Set(refused.map((a) => a.reason))];
     throw new VarnirError('CONTRACT_REJECTED', reasons.length === 1 ? reasons[0]! : `No gateway accepted the market order: ${reasons.join('; ')}`);
   }
 
@@ -730,6 +739,9 @@ export class VarnirMarkets {
    * shows on its scanner: a signed message (MARKETS_ACCESS_JOIN_PREFIX ...) posted to the operator's gateway. The
    * operator's mode decides: `invite` refuses (the operator gives access), `request` answers `pending`, `open` enrols
    * (`enrolled`); a current record answers `eligible`. Refusals are the gateway's own words.
+   *
+   * No answer is NODE_UNREACHABLE, retryable, for this and leaveMarkets: asking again answers `eligible` (or `pending`)
+   * once the first request was taken, and leaving again answers `left`.
    */
   async joinMarkets(opts: MarketsAccessOptions): Promise<{status: string}> {
     return this.access(opts, 'join');

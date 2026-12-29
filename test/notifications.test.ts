@@ -395,3 +395,78 @@ test('VarnirClient.listNotifications passes the caller\'s alert settings read th
     globalThis.fetch = realFetch;
   }
 });
+
+// ── stored notices (phase 3: GET /api/users/:id/inbox, supplied by the caller like alertSettings) ──
+
+test('stored notices: a guardian request is an action item opening the record; being named a guardian opens the acknowledge page', () => {
+  const items = publicIndex.noticeNotifications(
+    G1,
+    [
+      {kind: 'recovery.guardian_request', source: RECORD, subject: ME, at: NOW - HOUR, expiresAt: NOW + DAY},
+      {kind: 'recovery.guardian_named', source: `${'9'.repeat(64)}|0`, subject: ME, at: NOW - 2 * HOUR, expiresAt: NOW + 80 * DAY},
+    ],
+    NOW,
+  );
+  assert.deepEqual(items, [
+    {
+      id: `recovery.guardian_request:${RECORD}`,
+      kind: 'recovery.guardian_request',
+      identity: G1,
+      tier: 'action',
+      source: {ledger: RECORD},
+      at: new Date(NOW - HOUR).toISOString(),
+      expiresAt: new Date(NOW + DAY).toISOString(),
+      route: `/recovery/${RECORD}`,
+      facts: {record: RECORD, target: ME},
+    },
+    {
+      id: `recovery.guardian_named:${'9'.repeat(64)}|0`,
+      kind: 'recovery.guardian_named',
+      identity: G1,
+      tier: 'security',
+      source: {ledger: ME},
+      at: new Date(NOW - 2 * HOUR).toISOString(),
+      expiresAt: new Date(NOW + 80 * DAY).toISOString(),
+      route: `/guardian/${ME}`,
+      facts: {target: ME},
+    },
+  ]);
+});
+
+test('stored notices: expired, unknown kinds and malformed rows are dropped; ids are never routed unencoded', () => {
+  const bad = [
+    {kind: 'recovery.guardian_request', source: RECORD, subject: ME, at: NOW - DAY, expiresAt: NOW - 1},
+    {kind: 'chat.message', source: RECORD, subject: ME, at: NOW, expiresAt: NOW + DAY},
+    {kind: 'recovery.guardian_request', source: '../wallet', subject: ME, at: NOW, expiresAt: NOW + DAY},
+    {kind: 'recovery.guardian_named', source: 'k', subject: 'not-an-id', at: NOW, expiresAt: NOW + DAY},
+    null,
+  ];
+  assert.deepEqual(publicIndex.noticeNotifications(G1, bad as never, NOW), []);
+});
+
+test('collect: stored notices join the list; a failed notices read is incomplete; no reader is not', async () => {
+  const notice = {kind: 'recovery.guardian_request' as const, source: RECORD, subject: G2, at: NOW - HOUR, expiresAt: NOW + 3 * HOUR};
+  const list = await collectNotifications(readers({notices: async () => [notice]}), {}, NOW);
+  assert.ok(list.items.some((i) => i.kind === 'recovery.guardian_request'));
+  assert.deepEqual(list.incomplete, []);
+  const failed = await collectNotifications(readers({notices: async () => Promise.reject(new Error('503'))}), {}, NOW);
+  assert.deepEqual(failed.incomplete, ['notices']);
+  const absent = await collectNotifications(readers(), {}, NOW);
+  assert.ok(!absent.items.some((i) => i.kind === 'recovery.guardian_request'));
+});
+
+test('VarnirClient.listNotifications passes the caller-supplied notices read through', async () => {
+  const client = readOnlyClient() as unknown as Record<string, unknown> & VarnirClient;
+  client.getIdentityStream = async () => ({_id: ME, pendingTreasury: {}});
+  client.getRecoveryConfig = async () => null;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({holds: []}), {status: 200})) as typeof fetch;
+  try {
+    const list = await client.listNotifications({
+      notices: async () => [{kind: 'recovery.guardian_request', source: RECORD, subject: G2, at: Date.now(), expiresAt: Date.now() + DAY}],
+    });
+    assert.deepEqual(list.items.map((i) => i.kind), ['recovery.guardian_request']);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

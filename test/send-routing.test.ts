@@ -98,7 +98,7 @@ function capture(opts: {
           json: async () => ({$umid: 'u-' + sent.length, $summary: {commit: rejected.commit ?? 0, errors: rejected.errors}}),
         };
       }
-      return {ok: true, status: 200, json: async () => ({$umid: 'umid-' + sent.length})};
+      return {ok: true, status: 200, json: async () => ({$umid: 'umid-' + sent.length, $summary: {total: 1, vote: 1, commit: 1}})};
     }
     const empty = JSON.stringify({tokens: {}});
     return {ok: true, status: 200, text: async () => empty, json: async () => JSON.parse(empty)};

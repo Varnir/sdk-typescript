@@ -22,7 +22,7 @@
  */
 import {sha256} from '@noble/hashes/sha256';
 import {bytesToHex, utf8ToBytes} from '@noble/hashes/utils';
-import {VarnirError, type VarnirErrorCode} from './errors.js';
+import {VarnirError, markRepeatSafe, type VarnirErrorCode} from './errors.js';
 import {LEDGER_TX_TTL_MS} from './expiry.js';
 import {
   buildInvoiceCancel,
@@ -860,8 +860,14 @@ export class LedgerInvoices {
         claimed = true;
       }
     } catch (error) {
+      // The retry token makes the same call safe to repeat: it finds the first call's invoice, and never claims again.
+      if (token !== undefined) markRepeatSafe(error);
       // This call claimed a wallet: say which, so the caller can look at it (and pass it as walletId).
-      if (error instanceof VarnirError && claimedIds.length > 0 && error.walletId === undefined) error.walletId = claimedIds[claimedIds.length - 1];
+      if (error instanceof VarnirError && claimedIds.length > 0) {
+        error.walletId ??= claimedIds[claimedIds.length - 1];
+        // The same call again would claim another wallet.
+        (error as {retryable: boolean}).retryable = false;
+      }
       throw error;
     }
   }
@@ -927,7 +933,9 @@ export class LedgerInvoices {
         if (!(error instanceof VarnirError)) throw error;
         const message = error.message ?? '';
         if (error instanceof LedgerRejection && error.afterTransportFailure) {
-          // ANY refusal after a node failed to answer: that node may have committed this create.
+          // ANY refusal after a node failed to answer (that node may have committed this create), or an answer that does
+          // not decide it: "Transaction Exists" is these exact bytes (a rebuilt identical create: classical keys at any
+          // build, every key at build 51103 or more) already accepted, from the first call of this token.
           if (fixedExpireAt !== undefined) {
             const hit = await lookupFresh(error);
             if (hit) return this.finishInvoice(ctx, wallet, hit.invoiceId, hit.umid, hit.amount, hit.amount !== askedRaw);
@@ -935,15 +943,6 @@ export class LedgerInvoices {
             if (/Transaction Exists/.test(message)) return this.invoiceOfEntry(ctx, wallet, entry, error, unknown);
           }
           throw unknown('The ledger said: ' + message, error);
-        }
-        if (/Transaction Exists/.test(message)) {
-          // A clean "already on the ledger": these exact bytes (a rebuilt identical create: classical keys at any build,
-          // every key at build 51103 or more) were committed before, by the first call of this token. Never a plain
-          // refusal: with the token, find that invoice; without it, nothing can be matched.
-          if (fixedExpireAt === undefined) throw unknown('The ledger said: ' + message, error);
-          const hit = await lookupFresh(error);
-          if (hit) return this.finishInvoice(ctx, wallet, hit.invoiceId, hit.umid, hit.amount, hit.amount !== askedRaw);
-          return this.invoiceOfEntry(ctx, wallet, entry, error, unknown);
         }
         if (tenancy && tagFree && OLDER_INVOICES_CONTRACT.test(message)) {
           // A clean refusal (not after a transport failure, not "Transaction Exists": both handled above). Review L3: in a

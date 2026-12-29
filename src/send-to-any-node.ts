@@ -42,16 +42,25 @@ export class LedgerRejection extends VarnirError {
    * before this node said no. That earlier node may have COMMITTED the
    * transaction and only lost the reply, in which case this "rejection" is
    * the next node refusing a duplicate or a now-stale stream position - the
-   * money may already have moved. A caller must then treat the outcome as
+   * money may already have moved. Also true, with no transport failure, for
+   * the entry node's answers that do not say whether it committed
+   * (UNDECIDED below), for no commits with no errors, and for a reply with no
+   * `$summary`. A caller must then treat the outcome as
    * unknown, not as a clean refusal it can edit and retry. `.code` is left
    * as classified from the message, so existing callers are unaffected.
    */
   readonly afterTransportFailure: boolean;
+  /** The transaction to look up, when an undecided answer names it (the new umid when the node resent it under one). */
+  readonly umid?: string;
+  /** Every error the node gave, in its order. `message` is one of them. */
+  readonly errors: readonly string[];
 
-  constructor(message: string, options?: {afterTransportFailure?: boolean}) {
+  constructor(message: string, options?: {afterTransportFailure?: boolean; umid?: string; errors?: readonly string[]}) {
     super(classifyRejectionMessage(message), message);
     this.name = 'LedgerRejection';
     this.afterTransportFailure = options?.afterTransportFailure === true;
+    if (options?.umid) this.umid = options.umid;
+    this.errors = options?.errors ?? [message];
   }
 }
 
@@ -67,9 +76,42 @@ export interface LedgerResponse {
   $responses?: unknown[];
 }
 
-function firstError(response: LedgerResponse): string | null {
-  const errors = response.$summary?.errors;
-  return errors && errors.length > 0 ? (errors[0] ?? null) : null;
+/**
+ * The entry node's own answers that do not decide the transaction (the same as minigate's undecidedEntryAnswer):
+ * - "Result not confirmed, check <umid> before sending this transaction again" (the release after 5.21.0): the node could
+ *   not tell in time whether the network committed it. The last error, after the ones the node had;
+ * - "Transaction Expired : <$expire>": from Activeledger 5.21.0 also after an attempt that may have committed (never a
+ *   contract's "... has expired");
+ * - "Transaction Exists : <umid>": these exact bytes were accepted before, so they may well have committed;
+ * - "Could not check whether <umid> was already accepted, try again shortly": the node could not tell.
+ */
+const UNDECIDED = /^(Result not confirmed\b|Transaction (Expired|Exists)\b|Could not check whether [0-9a-f]{64} was already accepted\b)/;
+const NOT_CONFIRMED = /^Result not confirmed\b/;
+
+/** The umid an undecided answer names: the one the node resent the transaction under when it says so. */
+function umidNamed(error: string): string | undefined {
+  return (/\(resent as ([0-9a-f]{64})\)$/.exec(error) ?? /[0-9a-f]{64}/.exec(error))?.slice(-1)[0];
+}
+
+/**
+ * The rejection for a node's answer in which nothing committed. Every error is read: an undecided one is the message
+ * wherever it is in the list, so `.code` is never that of the refusal beside it (a caller would act on that). The one
+ * exception is onboarding's "Stream Name Exists": that name is taken whatever became of this transaction, and onboard
+ * answers with the key's own id.
+ */
+function rejectionOf(body: LedgerResponse | null, status: number, hadTransportFailure: boolean): LedgerRejection {
+  const errors = (Array.isArray(body?.$summary?.errors) ? body.$summary.errors : []).map((e) => String(e ?? ''));
+  const undecided = errors.find((e) => NOT_CONFIRMED.test(e)) ?? errors.find((e) => UNDECIDED.test(e));
+  if (undecided !== undefined) {
+    const message = errors.find((e) => /Stream Name Exists/i.test(e)) ?? undecided;
+    return new LedgerRejection(message, {afterTransportFailure: true, umid: umidNamed(undecided), errors});
+  }
+  if (errors.length) return new LedgerRejection(errors[0]!, {afterTransportFailure: hadTransportFailure, errors});
+  if (body?.$summary) {
+    return new LedgerRejection('the ledger answered no commits and no errors: the outcome is unknown', {afterTransportFailure: true});
+  }
+  const said = JSON.stringify((body as {error?: unknown} | null)?.error ?? body).slice(0, 200);
+  return new LedgerRejection(`the node answered HTTP ${status} without a result (${said}): the outcome is unknown`, {afterTransportFailure: true});
 }
 
 const DEFAULT_TIMEOUT_MS = 20_000;
@@ -115,6 +157,14 @@ async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: numbe
  * for the rest - so "did anything commit" is `commit > 0`, not `commit` equal
  * to `total`.
  *
+ * Some uncommitted answers do not say the transaction failed: UNDECIDED above
+ * (anywhere in `errors`), no commits with no errors, and a reply with no
+ * `$summary` at all (an HTTP 500 `{error}`). They are thrown as a LedgerRejection
+ * flagged `afterTransportFailure`, the flag callers read as an unknown outcome.
+ *
+ * When no node answers, the VarnirError is NODE_UNREACHABLE with `retryable`
+ * false: a node may have committed the transaction and lost the reply.
+ *
  * Errors on a committed transaction are left in `$summary.errors` for a
  * caller that wants them; they are a signal about node health, not about
  * whether the transaction happened.
@@ -128,31 +178,31 @@ export async function sendToAnyNode(
   let lastTransportError: unknown;
   let hadTransportFailure = false;
   for (const node of nodes) {
-    let body: LedgerResponse;
+    let body: LedgerResponse | null;
+    let status: number;
     try {
       const response = await fetchWithTimeout(
         `${baseUrlOf(node)}/`,
         { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(tx) },
         timeoutMs,
       );
-      body = (await response.json()) as LedgerResponse;
+      status = response.status;
+      body = (await response.json()) as LedgerResponse | null;
     } catch (error) {
       lastTransportError = error;
       hadTransportFailure = true;
       continue;
     }
-    const error = firstError(body);
-    // Absent `$summary` is treated as not committed: without the counter
-    // there is nothing to justify calling a reported error a success.
-    if (error && (body.$summary?.commit ?? 0) < 1) {
-      throw new LedgerRejection(error, {afterTransportFailure: hadTransportFailure});
-    }
-    return body;
+    // An absent counter is treated as not committed: nothing else says the transaction happened.
+    if (body && (body.$summary?.commit ?? 0) >= 1) return body;
+    throw rejectionOf(body, status, hadTransportFailure);
   }
   throw new VarnirError(
     'NODE_UNREACHABLE',
     `None of the ${nodes.length} chain nodes answered. Last transport error: ${
       lastTransportError instanceof Error ? lastTransportError.message : String(lastTransportError)
     }`,
+    // Any of them may have committed it and lost the reply.
+    {retryable: !hadTransportFailure},
   );
 }

@@ -1,7 +1,8 @@
 /**
  * The owner's "needs you" list (the notification-area design, phase 1): items DERIVED from state the
- * ledger (and the scanner's existing holds route) already holds. Nothing is stored for it anywhere; every client and
- * this SDK compute the same list from the same reads. Pure derivation here; `VarnirClient.listNotifications` does the
+ * ledger (and the scanner's existing holds route) already holds; every client and this SDK compute the same list from
+ * the same reads. Phase 3 adds the few STORED notices the ledger cannot give by lookup (a guardian's recovery request,
+ * being named a guardian), read through the caller's signed `notices` read. Pure derivation here; `VarnirClient.listNotifications` does the
  * reads and calls `collectNotifications`.
  *
  * An item carries ids, times and amounts only, never words: each client builds its wording from `kind` and `facts`
@@ -26,10 +27,12 @@ export type NotificationKind =
   | 'withdrawal.protection_off'
   | 'plan.reminder'
   | 'alerts.change_pending'
-  | 'alerts.no_channel';
+  | 'alerts.no_channel'
+  | 'recovery.guardian_request'
+  | 'recovery.guardian_named';
 
 /** The reads behind the list; each one that fails is named in `incomplete`. */
-export type NotificationSource = 'identity' | 'approvals' | 'recovery' | 'holds' | 'alerts';
+export type NotificationSource = 'identity' | 'approvals' | 'recovery' | 'holds' | 'alerts' | 'notices';
 
 export type NotificationFactValue = string | number | boolean | null;
 
@@ -71,6 +74,23 @@ export interface ListNotificationsOptions {
    * supplies the read. Absent: not read and not reported. Null: the identity has no settings stored.
    */
   alertSettings?: () => Promise<AlertSettingsState | null>;
+  /**
+   * The identity's stored notices (phase 3): what a wallet cannot derive, a recovery request to a guardian and being
+   * named a guardian. Read with a request signed by the owner key (GET /api/users/:id/inbox), so the caller supplies
+   * the read, as for alertSettings. Absent: not read and not reported.
+   */
+  notices?: () => Promise<StoredNotice[]>;
+}
+
+/** One stored notice, as GET /api/users/:id/inbox returns it: ids and times only. Times in ms. */
+export interface StoredNotice {
+  kind: 'recovery.guardian_request' | 'recovery.guardian_named';
+  /** The recovery record id (a request) or the ledger event key of the set-up or change (named). */
+  source: string;
+  /** The account the notice is about: the recovery's target, or the owner that named this identity. */
+  subject: string;
+  at: number;
+  expiresAt: number;
 }
 
 /**
@@ -279,6 +299,51 @@ export function holdNotifications(identity: string, holds: HeldPayment[], now: n
   return out;
 }
 
+// ── stored notices (guardian side) ───────────────────────────────────────
+
+const HEX64 = /^[0-9a-f]{64}$/;
+const EVENT_KEY = /^[A-Za-z0-9|:,._-]{1,200}$/;
+
+/**
+ * The stored notices as items: a recovery that asks this identity, as a guardian, to approve (an action item opening the
+ * record's page, until the record would expire or the scanner clears it on close), and being named a guardian (a
+ * security item opening the acknowledge page). Expired or malformed rows are dropped; ids are checked before they go
+ * into a route.
+ */
+export function noticeNotifications(identity: string, notices: StoredNotice[], now: number): NotificationItem[] {
+  const out: NotificationItem[] = [];
+  for (const n of notices) {
+    if (!n || typeof n !== 'object' || !Number.isFinite(n.expiresAt) || n.expiresAt <= now || !Number.isFinite(n.at)) continue;
+    if (typeof n.subject !== 'string' || !HEX64.test(n.subject)) continue;
+    if (n.kind === 'recovery.guardian_request' && typeof n.source === 'string' && HEX64.test(n.source)) {
+      out.push({
+        id: `recovery.guardian_request:${n.source}`,
+        kind: 'recovery.guardian_request',
+        identity,
+        tier: 'action',
+        source: {ledger: n.source},
+        at: iso(n.at),
+        expiresAt: iso(n.expiresAt),
+        route: `/recovery/${n.source}`,
+        facts: {record: n.source, target: n.subject},
+      });
+    } else if (n.kind === 'recovery.guardian_named' && typeof n.source === 'string' && EVENT_KEY.test(n.source)) {
+      out.push({
+        id: `recovery.guardian_named:${n.source}`,
+        kind: 'recovery.guardian_named',
+        identity,
+        tier: 'security',
+        source: {ledger: n.subject},
+        at: iso(n.at),
+        expiresAt: iso(n.expiresAt),
+        route: `/guardian/${n.subject}`,
+        facts: {target: n.subject},
+      });
+    }
+  }
+  return out;
+}
+
 // ── new-recipient protection ─────────────────────────────────────────────
 
 /**
@@ -427,6 +492,8 @@ export interface NotificationReaders {
   holds?(): Promise<HeldPayment[]>;
   /** The owner's alert settings (ListNotificationsOptions.alertSettings). Absent: not read and not reported. */
   alertSettings?(): Promise<AlertSettingsState | null>;
+  /** The identity's stored notices (ListNotificationsOptions.notices). Absent: not read and not reported. */
+  notices?(): Promise<StoredNotice[]>;
 }
 
 const TIER_ORDER: Record<NotificationTier, number> = {action: 0, security: 1, info: 2};
@@ -525,12 +592,21 @@ export async function collectNotifications(
     }
   };
 
-  await Promise.all([fromIdentity(), fromRecovery(), fromHolds(), fromAlerts()]);
+  const fromNotices = async () => {
+    if (!readers.notices) return;
+    try {
+      items.push(...noticeNotifications(identity, await readers.notices(), now));
+    } catch {
+      incomplete.add('notices');
+    }
+  };
+
+  await Promise.all([fromIdentity(), fromRecovery(), fromHolds(), fromAlerts(), fromNotices()]);
   if (alertSettings) items.push(...alertSettingsNotifications(identity, alertSettings, protectionOn, now));
 
   const kinds = options.kinds ? new Set(options.kinds) : null;
   const includeInfo = options.includeInfo !== false;
   const kept = items.filter((i) => (!kinds || kinds.has(i.kind)) && (includeInfo || i.tier !== 'info'));
-  const order: NotificationSource[] = ['identity', 'approvals', 'recovery', 'holds', 'alerts'];
+  const order: NotificationSource[] = ['identity', 'approvals', 'recovery', 'holds', 'alerts', 'notices'];
   return {items: sortNotifications(kept), cursor: null, incomplete: order.filter((s) => incomplete.has(s))};
 }

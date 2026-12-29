@@ -8,7 +8,7 @@
 import {execFileSync} from 'node:child_process';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {VarnirClient, type CreateInvoiceNewWallets} from '../src/index';
+import {VarnirClient, VarnirError, type CreateInvoiceNewWallets} from '../src/index';
 import type {VarnirChainInput} from '../src/networks';
 
 let failed = 0;
@@ -84,6 +84,54 @@ async function main() {
     await client.createScannerInvoice({newWallets: {chains: ['niles']}, name: 'x', amount: '5'});
     check('createScannerInvoice({newWallets}) sends invoice:{asset} per wallet (a native invoice: native)',
       JSON.stringify(assigns[0]!.$o.wallet!.invoice) === JSON.stringify({asset: 'native'}), JSON.stringify(assigns));
+  }
+
+  {
+    // The wallets are assigned (committed) but never reach the index: the same call again would claim others.
+    delete (client as unknown as Record<string, unknown>).waitForWalletIndex;
+    const clients = VarnirClient as unknown as {walletIndexTimeoutMs: number};
+    const timeout = clients.walletIndexTimeoutMs;
+    clients.walletIndexTimeoutMs = 1;
+    const listWallets = client.listWallets;
+    client.listWallets = async () => [];
+    for (const [name, run] of [
+      ['createWallet', () => client.createWallet('niles', {indexTimeoutMs: 1})],
+      ['createScannerInvoice', () => client.createScannerInvoice({newWallets: {chains: ['sep', 'niles']}, name: 'x', amount: '5', currency: 'USDT'})],
+    ] as const) {
+      created.length = 0;
+      const error = (await caught(run)) as VarnirError;
+      check(`${name}: an index timeout after the wallets were assigned is not retryable and names the wallet`,
+        error instanceof VarnirError && error.code === 'NODE_UNREACHABLE' && error.retryable === false && error.walletId === 'new-1' &&
+          created.every((_, i) => error.message.includes(`new-${i + 1}`)), String(error));
+    }
+    clients.walletIndexTimeoutMs = timeout;
+    stub.waitForWalletIndex = async () => undefined;
+    {
+      // The invoice request itself is lost after the wallet was assigned.
+      created.length = 0;
+      const answering = globalThis.fetch;
+      globalThis.fetch = (async (url: string, init: {body: string}) => {
+        if (String(url).includes('/api/invoices')) throw new TypeError('fetch failed');
+        return answering(url, init as RequestInit);
+      }) as unknown as typeof fetch;
+      const error = (await caught(() => client.createScannerInvoice({newWallets: {chains: ['niles']}, name: 'x', amount: '5'}))) as VarnirError;
+      globalThis.fetch = answering;
+      check('createScannerInvoice: a lost invoice request is not retryable and names the wallet it assigned',
+        error instanceof VarnirError && error.code === 'NODE_UNREACHABLE' && error.retryable === false && error.walletId === 'new-1', String(error));
+    }
+    {
+      // The scanner took it but its answer has no invoice.
+      created.length = 0;
+      const answering = globalThis.fetch;
+      globalThis.fetch = (async (url: string, init: RequestInit) =>
+        String(url).includes('/api/invoices') ? new Response('{}') : answering(url, init)) as unknown as typeof fetch;
+      const error = (await caught(() => client.createScannerInvoice({newWallets: {chains: ['niles']}, name: 'x', amount: '5'}))) as VarnirError;
+      globalThis.fetch = answering;
+      check('createScannerInvoice: an answer with no invoice in it names the wallet it assigned',
+        error instanceof VarnirError && error.retryable === false && error.walletId === 'new-1', String(error));
+    }
+    client.listWallets = listWallets;
+    created.length = 0;
   }
 
   {

@@ -10,6 +10,7 @@
  * a chain's native asset), so the fetch stub only needs to answer GET /orders
  * and the POST that carries a signed $tx - no registry branch to fake.
  */
+import {LedgerRejection} from '../src/send-to-any-node';
 import {VarnirClient, type OrderBookEntry, type SignedOrder} from '../src/varnir-client';
 
 let failed = 0;
@@ -43,7 +44,7 @@ function mockFetch(book: unknown[]): {sent: any[]; restore: () => void} {
       return {ok: true, status: 200, text: async () => text, json: async () => book};
     }
     sent.push(JSON.parse(String(init.body)));
-    return {ok: true, status: 200, json: async () => ({$umid: 'umid-' + sent.length})};
+    return {ok: true, status: 200, json: async () => ({$umid: 'umid-' + sent.length, $summary: {total: 1, vote: 1, commit: 1}})};
   }) as unknown as typeof fetch;
   return {sent, restore: () => { globalThis.fetch = original; }};
 }
@@ -75,7 +76,7 @@ function mockFetchWithPostOutcomes(
     const tx = JSON.parse(String(init.body));
     sent.push(tx);
     const outcome = postResponder(tx, sent.length);
-    const body = outcome ?? {$umid: 'umid-' + sent.length};
+    const body = outcome ?? {$umid: 'umid-' + sent.length, $summary: {total: 1, vote: 1, commit: 1}};
     return {ok: true, status: 200, json: async () => body};
   }) as unknown as typeof fetch;
   return {sent, restore: () => { globalThis.fetch = original; }};
@@ -388,6 +389,40 @@ async function main() {
       'every candidate racing out throws the distinct "book raced us, retry" error',
       /book raced us/i.test(threw) && !threw.includes('No crossing liquidity') && !threw.includes('already settled'),
       threw,
+    );
+  }
+
+  {
+    // The first node took the fill and lost its reply, so the next node's "already filled" may be about OUR fill.
+    // Filling the next order would pay twice: marketOrder must stop, with the flagged error.
+    const best = makerOrder(
+      MAKER,
+      {network: 'SEP', token: '#native', amount: '10000000000000000000'},
+      {network: 'TRX-NILE', token: '#native', amount: '2000000'},
+    );
+    const second = makerOrder(
+      MAKER_2,
+      {network: 'SEP', token: '#native', amount: '6000000000000000000'},
+      {network: 'TRX-NILE', token: '#native', amount: '3000000'},
+    );
+    const {sent, restore} = mockFetchWithPostOutcomes([best, second], (_tx, callIndex) => {
+      if (callIndex === 1) throw new TypeError('fetch failed');
+      return callIndex === 2 ? {$summary: {vote: 0, commit: 0, errors: ['Order already filled or cancelled']}} : undefined;
+    });
+    let threw: unknown;
+    try {
+      await client.marketOrder({give: {chain: 'niles', amount: '5'}, wantAsset: {network: 'SEP'}});
+    } catch (error) {
+      threw = error;
+    } finally {
+      restore();
+    }
+    check('after a lost reply, "already filled" stops the market order: exactly two requests', sent.length === 2, `${sent.length} sent`);
+    check('no second order is offered', sent.every((tx) => tx.$tx.$o.maker.$stream === MAKER), JSON.stringify(sent.map((tx) => tx.$tx.$o.maker.$stream)));
+    check(
+      'the error is the flagged rejection, unchanged',
+      threw instanceof LedgerRejection && threw.afterTransportFailure && threw.code === 'ALREADY_SETTLED',
+      String(threw),
     );
   }
 

@@ -356,6 +356,22 @@ test('postOrder: the gateway refusal comes back verbatim; the plan cap as PLAN_L
   } finally {
     net3.restore();
   }
+  // No gateway answered: one of them may have booked it, and placing it again signs a second order.
+  const lost = network({docs: baseDocs(), orderAnswer: () => { throw new TypeError('fetch failed'); }});
+  try {
+    await assert.rejects(markets().placeOrder({marketId: MARKET, side: 'buy', outcome: 'yes', shares: '10', priceCents: 40}), (e: unknown) => e instanceof VarnirError && e.code === 'NODE_UNREACHABLE' && e.retryable === false);
+  } finally {
+    lost.restore();
+  }
+  // One refused, the other did not answer: that one may have booked it, so it is not a refusal.
+  for (const refusal of [{status: 'fail', error: 'Markets - this market is paused'}, plan]) {
+    const mixed = network({docs: baseDocs(), orderAnswer: (g) => { if (g === 0) return refusal; throw new TypeError('fetch failed'); }});
+    try {
+      await assert.rejects(markets().placeOrder({marketId: MARKET, side: 'buy', outcome: 'yes', shares: '10', priceCents: 40}), (e: unknown) => e instanceof VarnirError && e.code === 'NODE_UNREACHABLE' && e.retryable === false);
+    } finally {
+      mixed.restore();
+    }
+  }
 });
 
 /** The vector's build, checked against what this call sent: shape, $expire, the signer, the entry node. */

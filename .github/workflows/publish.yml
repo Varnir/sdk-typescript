@@ -1,0 +1,68 @@
+# Publish @varnir/chain-client to npm when a v* tag is pushed.
+#
+# This repository is a one-way export from the Varnir monorepo: this file is
+# written by the export, and the monorepo's sync workflow pushes the tag.
+# The tag must equal "v" + the version in package.json, or nothing publishes.
+#
+# Set up once, by a person (npm trusted publishing, no token stored here):
+#   1. On npmjs.com, package @varnir/chain-client -> Settings -> Trusted
+#      publishing -> GitHub Actions:
+#        Organization or user: Varnir
+#        Repository:           sdk-typescript
+#        Workflow filename:    publish.yml
+#        Environment:          npm
+#      npm adds a trusted publisher only to a package that already exists.
+#   2. In this repository: Settings -> Environments -> new environment "npm"
+#      (limited to tags v*, with required reviewers).
+# Provenance needs a public repository and npm CLI 11.5.1 or later.
+#   Also: a tag ruleset on this repository restricting creation, update and
+#   deletion of v* tags to the sync account; a v* tag is the publish switch.
+name: Publish to npm
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+# The tests and the build run in a job with no publish rights; the publish
+# job only uploads the tarball that job made, and runs no install scripts.
+jobs:
+  test-and-pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: The tag matches package.json
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - run: npm install --no-audit --no-fund && npm test
+      - run: npm run build && mkdir -p dist-pack && npm pack --pack-destination dist-pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-package
+          path: dist-pack/*.tgz
+
+  publish:
+    needs: test-and-pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-package
+          path: dist-pack
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+      - run: npm install -g 'npm@^11.5.1'
+      - run: npm publish dist-pack/*.tgz --provenance --access public

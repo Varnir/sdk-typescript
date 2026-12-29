@@ -206,7 +206,7 @@ async function main() {
       globalThis.fetch = original;
     }
     check('an unreachable node throws NODE_UNREACHABLE', e instanceof VarnirError && e.code === 'NODE_UNREACHABLE', String(e));
-    check('and it is retryable', e instanceof VarnirError && e.retryable === true);
+    check('and it is not retryable: the node may have committed it', e instanceof VarnirError && e.retryable === false);
   }
 
   // A ledger rejection from sendToAnyNode is a coded LedgerRejection.

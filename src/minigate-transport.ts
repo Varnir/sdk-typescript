@@ -1,7 +1,14 @@
 export interface MinigateTarget {
   /** Base URL of a minigate gateway, e.g. 'http://localhost:8080'. */
   baseUrl: string;
+  /**
+   * The most one read may take, headers and body together, in ms. Default 20 s, the same as gatewayGet's. A gateway
+   * that accepts the connection and then stalls used to hold the call for ever; now it fails like any other error.
+   */
+  timeoutMs?: number;
 }
+
+const DEFAULT_TIMEOUT_MS = 20_000;
 
 export interface WalletLookup {
   symbol: string | null;
@@ -96,11 +103,20 @@ export class MinigateTransport {
    * body comes back as that same string instead of throwing.
    */
   private async get(path: string): Promise<unknown> {
-    const res = await fetch(`${this.target.baseUrl.replace(/\/$/, '')}${path}`);
-    if (!res.ok) {
-      throw new Error(`minigate ${path} responded ${res.status}`);
+    // AbortController + setTimeout rather than AbortSignal.timeout, as gatewayGet does, for runtimes without it. The
+    // timer stays armed through res.text(), so a stalled body is abandoned too, not only stalled headers.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.target.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    let text: string;
+    try {
+      const res = await fetch(`${this.target.baseUrl.replace(/\/$/, '')}${path}`, {signal: controller.signal});
+      if (!res.ok) {
+        throw new Error(`minigate ${path} responded ${res.status}`);
+      }
+      text = await res.text();
+    } finally {
+      clearTimeout(timer);
     }
-    const text = await res.text();
     try {
       return JSON.parse(text);
     } catch {

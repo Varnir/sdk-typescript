@@ -344,7 +344,7 @@ export function proposalEscrowShard(proposalDoc: any): string | null {
 /**
  * The shape a member's self-tagged transfer is sent in, from buildMembershipTransfer's `tx` (the gateway shape, which
  * always signs the quote as `maxFee`), the fee quoted at build time and the caller's OPTIONAL cap `maxFee` (smallest
- * unit; optional by Adam's decision of 2026-11-30, HIGHLY RECOMMENDED: pass the fee the user was shown). The ledger:
+ * unit; optional, HIGHLY RECOMMENDED: pass the fee the user was shown). The ledger:
  * no cap, the send processes (refused if the fee is above 3% of the amount, NO_BOUND_MAX_BPS, and refused right after a fee
  * rise until a cap is signed); fee <= cap, it processes; fee > cap, it fails.
  * - A cap: the tagged form, `{id, version, [parentVersion,] maxFee: cap}` with `$r.tenant` while the shard copies are

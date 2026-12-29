@@ -616,7 +616,7 @@ test('maxTenantFee: a fee above what the user saw is refused before signing; exa
   assert.equal(hub.error, undefined, String(hub.error));
 });
 
-test('the cap (optional, Adam 2026-11-30): no cap, no bound is filled in; a cap is passed through as maxFee; below the quote, refused early', async () => {
+test('the cap (optional): no cap, no bound is filled in; a cap is passed through as maxFee; below the quote, refused early', async () => {
   const dear = master({feeConfig: {version: 2, shards: 4, rates: {transfer: {bps: 500, flat: '5'}}}});
   const none = await auto(memberDocs(dear));
   assert.equal(none.error, undefined, String(none.error));

@@ -52,7 +52,7 @@ function capture(): {sent: any[]; reads: () => number; restore: () => void} {
       return {ok: true, status: 200, text: async () => registry, json: async () => JSON.parse(registry)};
     }
     sent.push(JSON.parse(String(init.body)));
-    return {ok: true, status: 200, json: async () => ({$umid: 'umid-' + sent.length})};
+    return {ok: true, status: 200, json: async () => ({$umid: 'umid-' + sent.length, $summary: {total: 1, vote: 1, commit: 1}})};
   }) as unknown as typeof globalThis.fetch;
   return {sent, reads: () => reads, restore: () => { globalThis.fetch = original; }};
 }

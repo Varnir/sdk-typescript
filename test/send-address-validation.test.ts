@@ -46,7 +46,7 @@ globalThis.fetch = (async (url: string, init?: {body?: string}) => {
     return {ok: false, status: 404, text: async () => '{"status":404}', json: async () => ({status: 404})};
   }
   if (init?.body !== undefined && String(init.body).includes('$tx')) {
-    return {ok: true, status: 200, json: async () => ({$umid: 'umid-1'})};
+    return {ok: true, status: 200, json: async () => ({$umid: 'umid-1', $summary: {total: 1, vote: 1, commit: 1}})};
   }
   const empty = JSON.stringify({tokens: {}});
   return {ok: true, status: 200, text: async () => empty, json: async () => JSON.parse(empty)};

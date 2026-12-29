@@ -87,6 +87,8 @@ const REJECTED = {
   $streams: {new: [], updated: []},
 };
 
+const NOT_CONFIRMED = `Result not confirmed, check ${'c'.repeat(64)} before sending this transaction again`;
+
 /** Runs sendToAnyNode against nodes whose fetch answers per `replies` in order (an Error = transport failure). */
 async function rejectionFrom(replies: (unknown | Error)[]): Promise<unknown> {
   const original = globalThis.fetch;
@@ -132,5 +134,46 @@ async function expectAfterTransportFailure() {
     'the flagged rejection keeps its classified code',
     afterTimeout instanceof LedgerRejection && afterTimeout.code === 'CONTRACT_REJECTED',
   );
+  // From Activeledger 5.21.0 "Transaction Expired" can follow an attempt that committed: one node, no transport failure.
+  const uncommitted = (errors?: string[]) => ({$umid: '', $summary: {total: 1, vote: 0, commit: 0, ...(errors ? {errors} : {})}});
+  for (const [name, reply, unknown] of [
+    ['"Transaction Expired" from the only node asked', uncommitted(['Transaction Expired : 1798459200000']), true],
+    ['"Transaction Exists"', uncommitted([`Transaction Exists : ${'a'.repeat(64)}`]), true],
+    ['"Transaction Exists", resent', uncommitted([`Transaction Exists : ${'a'.repeat(64)} (resent as ${'b'.repeat(64)})`]), true],
+    ['"Could not check whether"', uncommitted([`Could not check whether ${'a'.repeat(64)} was already accepted, try again shortly`]), true],
+    ["onboarding's own \"Deterministic Stream Name Exists\"", uncommitted(['Deterministic Stream Name Exists']), false],
+    ['no commits and no errors', uncommitted(), true],
+    ['no commits and an empty errors list', uncommitted([]), true],
+    ['"Result not confirmed" as the last error', uncommitted(['Vote Failure - "repeat payment: identical to x at 2026-12-28T00:00:00Z"', NOT_CONFIRMED]), true],
+    ['"Transaction Expired" after another error', uncommitted(['Busy Locks', 'Transaction Expired : 1']), true],
+    ['two ordinary refusals', uncommitted(['Busy Locks', 'Order has expired']), false],
+    ['HTTP 500 {error} with no $summary', {error: 'Request Failed'}, true],
+    ['only a $umid', {$umid: 'u'}, true],
+    ['an empty $summary', {$summary: {}}, true],
+    ['null', null, true],
+    ["a contract's own expiry", uncommitted(['Order has expired']), false],
+  ] as const) {
+    const error = await rejectionFrom([reply, REJECTED]);
+    check(
+      `${name}: thrown at once, ${unknown ? 'as an unknown outcome' : 'as a clean refusal'}`,
+      error instanceof LedgerRejection && error.afterTransportFailure === unknown && !/Stream Position/.test(error.message),
+    );
+  }
+
+  // What the caller gets to act on: the umid to look up, every error, and a code that is never the refusal's.
+  const e = (await rejectionFrom([uncommitted(['Vote Failure - "Part-Balance to low : 0 < 1"', NOT_CONFIRMED])])) as LedgerRejection;
+  check('"Result not confirmed" keeps its umid, its text and the other errors', e.umid === 'c'.repeat(64) && e.message === NOT_CONFIRMED && e.errors.length === 2);
+  check('its code is not that of the refusal beside it', e.code === 'CONTRACT_REJECTED');
+  const resent = (await rejectionFrom([uncommitted([`Transaction Exists : ${'a'.repeat(64)} (resent as ${'b'.repeat(64)})`])])) as LedgerRejection;
+  check('"Transaction Exists", resent: the umid is the new one', resent.umid === 'b'.repeat(64));
+  const both = (await rejectionFrom([uncommitted([`Transaction Exists : ${'a'.repeat(64)}`, NOT_CONFIRMED])])) as LedgerRejection;
+  check('"Result not confirmed" wins over another undecided error', both.umid === 'c'.repeat(64) && both.message === NOT_CONFIRMED);
+  // Onboarding's answer stays an answer: the id is the key's own, whichever transaction made it.
+  const onboard = (await rejectionFrom([uncommitted(['Deterministic Stream Name Exists', NOT_CONFIRMED])])) as LedgerRejection;
+  check('"Stream Name Exists" beside it keeps its text and code, flagged', onboard.code === 'ALREADY_SETTLED' && /Stream Name Exists/.test(onboard.message) && onboard.afterTransportFailure);
+  const failed500 = (await rejectionFrom([{error: 'Request Failed'}, REJECTED])) as LedgerRejection;
+  check('a reply with no $summary says what the node answered', /Request Failed/.test(failed500.message) && /unknown/.test(failed500.message));
+  const refused = (await rejectionFrom([REJECTED])) as LedgerRejection;
+  check('a clean refusal names no umid', refused.umid === undefined && refused.errors.length === 1);
 }
 void main();

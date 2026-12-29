@@ -912,6 +912,15 @@ for (const [label, doc, code] of [
   });
 }
 
+for (const text of ['Transaction Expired : 1', `Transaction Exists : ${'a'.repeat(64)}`, `Could not check whether ${'a'.repeat(64)} was already accepted, try again shortly`]) {
+  it(`cancel answered "${text.slice(0, 22)}" is an unknown outcome while the invoice reads open`, async (e) => {
+    e.streams[INV] = invoiceDoc();
+    e.refusals = [text];
+    assert.equal((await rejects(e.client.cancelInvoice(INV))).code, 'OUTCOME_UNKNOWN');
+    assert.equal(e.sent.length, 1, 'never sent again');
+  });
+}
+
 it('cancel wants a 64-hex id', async (e) => {
   assert.equal((await rejects(e.client.cancelInvoice('INV123'))).code, 'VALIDATION');
 });
@@ -1567,10 +1576,11 @@ it('M1: a claimed wallet a node has not applied yet is read again', async (e) =>
   assert.equal(e.sent.length, 1);
 });
 
-it('M1: a claimed wallet that stays invisible is retryable by walletId, never claimed again', async (e) => {
+it('M1: a claimed wallet that stays invisible is not retryable, carries its walletId, and is never claimed again', async (e) => {
   e.lagOwner[W3] = 99;
   const error = await rejects(e.create({newWallet: true}));
   assert.equal(error.code, 'OUTCOME_UNKNOWN');
+  assert.equal(error.retryable, false);
   assert.equal(error.walletId, W3);
   assert.equal(e.sent.length, 0);
   assert.deepEqual(e.claimed, ['niles']);
@@ -1840,7 +1850,7 @@ it('a clash after the fallback is still followed (the fallback is not one of the
 const OLDER = 'Invoices - invoice.fees is not a field (network, token, amount, expires)';
 
 for (const fixed of [false, true]) {
-  it(`REGRESSION (#1468 review L3): a tag-free create that committed although a node refused it (mixed versions) is found, never created again${fixed ? ' (with fixedExpireAt)' : ''}`, async (e) => {
+  it(`REGRESSION: a tag-free create that committed although a node refused it (mixed versions) is found, never created again${fixed ? ' (with fixedExpireAt)' : ''}`, async (e) => {
     member(e);
     e.commitThen = OLDER; // committed, and the answer is the older contract's clean refusal
     const inv = await e.create({amount: '100', currency: 'USDT', ...(fixed ? {fixedExpireAt: Date.now() + 120_000} : {})});
@@ -1849,7 +1859,7 @@ for (const fixed of [false, true]) {
     assert.equal(inv.id, invoiceIdOf(e.umid(1)));
   });
 
-  it(`REGRESSION (#1468 review L3): after the fallback, a clash that is the tag-free create committing late is our invoice, not a reason to take the next amount${fixed ? ' (with fixedExpireAt)' : ''}`, async (e) => {
+  it(`REGRESSION: after the fallback, a clash that is the tag-free create committing late is our invoice, not a reason to take the next amount${fixed ? ' (with fixedExpireAt)' : ''}`, async (e) => {
     member(e);
     e.refusals = [OLDER];
     // The tag-free create lands late: after the fallback's own look, before the tagged create reaches the ledger.
@@ -1876,7 +1886,7 @@ for (const fixed of [false, true]) {
   });
 }
 
-it('REGRESSION (#1468 review I2): after one clean refusal of the tag-free shape, the same client signs the tagged shape directly', async (e) => {
+it('REGRESSION: after one clean refusal of the tag-free shape, the same client signs the tagged shape directly', async (e) => {
   member(e);
   e.refusals = [OLDER];
   await e.create({amount: '100', currency: 'USDT'});

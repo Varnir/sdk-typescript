@@ -4,6 +4,88 @@ All notable changes to `@varnir/chain-client`.
 
 ## Unreleased
 
+### Fixed: a write that nobody answered no longer says it is safe to call again (2026-12-29)
+
+`NODE_UNREACHABLE` had `retryable` true for reads and writes alike. After a write, a node may have committed it and lost the reply,
+and calling again signs a new transaction, so an app that trusted the flag could pay twice. The code is the same, but
+`retryable` is now false when a transaction, an order or a scanner invoice was sent and nobody answered. **If you retry on
+`retryable`, check your balance or the ledger before you send a write again.**
+
+- Still true: reads, failures before anything was sent, `onboard`, `leaveTenant`, and `createInvoice` with a retry token
+  (`fixedExpireAt`), `markets.joinMarkets` and `markets.leaveMarkets`. Repeating those is safe.
+- An error raised after the call claimed a wallet is never retryable, and `walletId` names the wallet. Use it: the same call
+  again claims another. This now covers `createScannerInvoice` with new wallets and `createWallet`.
+- `createWallet` and `createScannerInvoice` threw a plain `Error` when the new wallet did not reach the wallet index in time.
+  It is a `VarnirError` with code `NODE_UNREACHABLE` now.
+- `createScannerInvoice`: when the scanner does not answer, the error is `NODE_UNREACHABLE`. It was `fetch`'s own error.
+- `postOrder`: when none accepts and any gateway does not answer, the error is a `VarnirError` with code `NODE_UNREACHABLE`,
+  `retryable` false, because that gateway may have booked the order. It was a plain `Error`, or another
+  gateway's `PLAN_LIMIT` or `TREASURY_GATED`. When every gateway refuses, the error is as before. `markets.postOrder` follows
+  the same rule; it answered `CONTRACT_REJECTED` or `PLAN_LIMIT` when only some gateways had refused.
+  - The message says that the order may be resting and to check your open orders first. The refusal of another gateway, `PLAN_LIMIT` or `TREASURY_GATED`, is its `cause`.
+  - Only an answer with status `ok` counts as booked. A proxy's page, or any other answer, is no answer. It counted as an accepted order.
+- `placeOrder`: when one gateway asks for approval and another does not answer, the same signed order is raised for approval, as when all of
+  them ask. If the proposal is refused, you get the `postOrder` error, because the order may still be resting.
+
+### Fixed: `marketOrder` could fill a second order after a lost reply (2026-12-29)
+
+If a node took the fill and its reply was lost, the next node can refuse the same fill as already filled. `marketOrder`
+read that as someone else's fill and filled the next order too, so the buyer could pay twice. It now stops with that
+`LedgerRejection`, `afterTransportFailure: true`. **Check your balance or the ledger before you try again.** A clean "already
+filled" still moves on to the next order.
+
+`fillOrder`: when the ledger accepts the fill but returns no transaction id, the error is now a `VarnirError` with code
+`OUTCOME_UNKNOWN`. It was a plain `Error` with the same message.
+
+### Fixed: answers that do not say a transaction failed are now an unknown outcome (2026-12-28)
+
+`sendToAnyNode`, and every `VarnirClient` method that sends through it, throws a `LedgerRejection` with
+`afterTransportFailure: true` for:
+
+- `Transaction Expired`: from Activeledger 5.21.0 a node checks `$expire` before every attempt, so the answer can follow
+  an attempt that committed. It was a plain rejection.
+- `Transaction Exists` and `Could not check whether <umid> was already accepted`: the same bytes were accepted before, or
+  the node could not tell. They were plain rejections, except `Transaction Exists` on a resend after a lock refusal.
+  `cancelInvoice` and `payInvoice` now read the invoice after either.
+- `Result not confirmed, check <umid> before sending this transaction again`, which the Activeledger release after 5.21.0
+  adds as the last error. Every error is read now, not only the first.
+- No commits and no errors, or a reply with no `$summary` (an HTTP 500 `{error}`). Both were returned as if the
+  transaction had been sent. A test stub that answers `{$umid}` alone needs a `$summary` with a `commit`.
+
+`LedgerRejection` has two new fields: `umid`, the transaction to look up when the answer names one, and `errors`, every error
+the node gave. When an answer is undecided, `message` is the undecided error, not the first one, and `code` follows it.
+
+Check the ledger before sending again.
+
+### Changed: `@activeledger/sdk-node` and `@activeledger/sdk-web` `^2.8.0` (2026-12-26)
+
+Up from `^2.6.0`. Signatures, keys and phrase recovery are unchanged. What a caller can notice, in `NodeTransport` and
+`WebTransport` only (`VarnirClient` sends with its own transport):
+
+- A node that has not answered in 30 seconds is an error. The transaction may still have committed: treat it as an
+  unknown outcome, not a failure.
+- A 2xx answer with no `$summary` (a proxy page, `{}`) is an error instead of being returned, and a reply over 32 MB is
+  refused (in Node; browsers and React Native do not apply the limit).
+
+A secp256k1 key string with whitespace around it (a key file that ends in a newline) signs and verifies: the new
+`sdk-web` refuses any character that is not hex, so the key is trimmed first.
+
+### Added: `CONTRACT_DATA_WRITERS`, `CONTRACT_DATA_FLAG`, `writesContractData`, `declareContractData` (2026-12-20)
+
+Activeledger 5.13.0 at build 51300 refuses (1241) an entry that changes its contract's data unless the signed `$tx`
+carries `$data: true`. These name the Varnir entries that do (owner and admin entries such as `mod`, and the gateway's
+`mpchalt` and `gasreading`) and set the field before signing. No SDK method sends one of them, so nothing the SDK
+sends changes: transfers, sends and withdrawals never carry `$data`.
+
+### Changed: `"sideEffects": false`, and the key-string helpers no longer load the signers (2026-12-15)
+
+No API change. The package is marked side-effect free, and the helpers that need no cryptography moved into their own
+modules: `keyTypeOf`, `onWirePublicKey`, `samePublicKey`, `POST_QUANTUM_KEY_TYPES`, `DEFAULT_KEY_TYPE` and the
+`VarnirKeyType` type (`key-type.ts`); `SIGNED_MESSAGE_PREFIX`, `MAX_SIGNED_MESSAGE_BYTES`, `signedMessageText` and
+`signedMessageProblem` (`signed-message-text.ts`); `PAYOUT_SPEEDS`, `BITCOIN_DEFAULT_PAYOUT_SPEED` and the `PayoutSpeed`
+type (`payout-speeds.ts`). A bundler can then leave Falcon, ML-DSA and secp256k1 out of code that only uses those, as the
+scanner does for the wallet code on every page. The old modules re-export everything, so every import still works.
+
 ### Added: `listNotifications` / `watchNotifications`, the owner's "needs you" list (2026-12-07)
 
 Phase 1 of the notification area. `listNotifications({kinds?, includeInfo?})` derives, from state

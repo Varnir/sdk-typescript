@@ -62,7 +62,7 @@ function mockFetch(options?: {
     }
     // Ledger node root - the signed cancel tx.
     ledgerCalls++;
-    const body = options?.ledgerOutcome?.() ?? {$umid: `umid-${ledgerCalls}`};
+    const body = options?.ledgerOutcome?.() ?? {$umid: `umid-${ledgerCalls}`, $summary: {total: 1, vote: 1, commit: 1}};
     return {ok: true, status: 200, json: async () => body};
   }) as unknown as typeof fetch;
   return {pruned, ledgerCalls, restore: () => { globalThis.fetch = original; }};
@@ -131,7 +131,7 @@ async function main() {
         throw new Error('network unreachable');
       }
       ledgerCalls++;
-      return {ok: true, status: 200, json: async () => ({$umid: `umid-${ledgerCalls}`})};
+      return {ok: true, status: 200, json: async () => ({$umid: `umid-${ledgerCalls}`, $summary: {total: 1, vote: 1, commit: 1}})};
     }) as unknown as typeof fetch;
     let umid = '';
     let threw = '';
@@ -184,7 +184,7 @@ async function main() {
       if (u.includes('/book/orders')) { bookReads++; return {ok: true, status: 200, text: async () => JSON.stringify(book)}; }
       if (u.includes('/order/prune')) return {ok: true, status: 200, json: async () => ({status: 'ok'})};
       ledgerCalls++;
-      return {ok: true, status: 200, json: async () => ({$umid: `umid-${ledgerCalls}`})};
+      return {ok: true, status: 200, json: async () => ({$umid: `umid-${ledgerCalls}`, $summary: {total: 1, vote: 1, commit: 1}})};
     }) as unknown as typeof fetch;
     let code = '';
     let message = '';
@@ -222,7 +222,7 @@ async function main() {
       if (u.includes('/book/orders')) return bookAnswer();
       if (u.includes('/order/prune')) return {ok: true, status: 200, json: async () => ({status: 'ok'})};
       ledgerCalls++;
-      return {ok: true, status: 200, json: async () => ({$umid: `umid-${ledgerCalls}`})};
+      return {ok: true, status: 200, json: async () => ({$umid: `umid-${ledgerCalls}`, $summary: {total: 1, vote: 1, commit: 1}})};
     }) as unknown as typeof fetch;
     const started = Date.now();
     let umid = '';
@@ -244,7 +244,7 @@ async function main() {
       const u = String(url);
       if (u.includes('/book/orders')) { bookReads++; return {ok: true, status: 200, text: async () => '[]'}; }
       if (u.includes('/order/prune')) return {ok: true, status: 200, json: async () => ({status: 'ok'})};
-      return {ok: true, status: 200, json: async () => ({$umid: 'umid-x'})};
+      return {ok: true, status: 200, json: async () => ({$umid: 'umid-x', $summary: {total: 1, vote: 1, commit: 1}})};
     }) as unknown as typeof fetch;
     let umid = '';
     try {
@@ -267,7 +267,7 @@ async function main() {
     globalThis.fetch = (async (url: string, init?: {body?: string}) => {
       if (String(url).includes('/order/prune')) return {ok: true, status: 200, json: async () => ({status: 'ok'})};
       sent.push(JSON.parse(String(init?.body)));
-      return {ok: true, status: 200, json: async () => ({$umid: 'umid-o'})};
+      return {ok: true, status: 200, json: async () => ({$umid: 'umid-o', $summary: {total: 1, vote: 1, commit: 1}})};
     }) as unknown as typeof fetch;
     let threw = '';
     try {

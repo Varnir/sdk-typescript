@@ -113,6 +113,13 @@ function toDer(r: bigint, s: bigint): Buffer {
     verifyPayloadBase64(payload, signPayloadBase64(payload, PRIVATE), PUBLIC),
   );
 
+  // sdk-web 2.7+ refuses any non-hex character. A key read from a file or secret often ends in a newline.
+  check(
+    'a key with a trailing newline signs and verifies the same as without it',
+    signPayloadBase64(payload, `${PRIVATE}\n`) === signPayloadBase64(payload, PRIVATE) &&
+      verifyPayloadBase64(payload, highS, `${PUBLIC}\n`),
+  );
+
   if (failed) {
     console.error(`\n${failed} check(s) failed`);
     process.exit(1);

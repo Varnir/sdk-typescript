@@ -59,7 +59,7 @@ function stub(identity: string, meta: unknown, proposalDoc: unknown): {sent: any
     const url = String(input);
     if (init?.body !== undefined) {
       sent.push(JSON.parse(String(init.body)));
-      return new Response(JSON.stringify({$umid: 'umid-void'}), {
+      return new Response(JSON.stringify({$umid: 'umid-void', $summary: {total: 1, vote: 1, commit: 1}}), {
         status: 200,
         headers: {'content-type': 'application/json'},
       });

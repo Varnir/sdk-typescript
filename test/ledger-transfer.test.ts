@@ -57,7 +57,7 @@ function capture(): {sent: any[]; restore: () => void} {
       };
     }
     sent.push(JSON.parse(String(init.body)));
-    return {ok: true, status: 200, json: async () => ({$umid: 'umid-' + sent.length})};
+    return {ok: true, status: 200, json: async () => ({$umid: 'umid-' + sent.length, $summary: {total: 1, vote: 1, commit: 1}})};
   }) as unknown as typeof globalThis.fetch;
   return {sent, restore: () => { globalThis.fetch = original; }};
 }
@@ -88,6 +88,8 @@ function capture(): {sent: any[]; restore: () => void} {
     // ledger dedupes, rather than a second spend - so it must be present, in
     // the future, and INSIDE the signed $tx (not tacked on after signing).
     check('it carries a future $expire, inside the signed $tx', typeof tx?.$expire === 'number' && tx.$expire > Date.now());
+    // Activeledger 5.13.0: only an entry that writes contract data declares `$data` (contract-data.ts); a transfer reads.
+    check('a transfer does not declare a contract-data write ($data)', tx !== undefined && !('$data' in tx), JSON.stringify(tx?.$data));
     check('it is signed by the sending identity', Boolean(cap.sent[0]?.$sigs?.[identity]));
     check('it returns the ledger transaction id', umid.startsWith('umid-'));
   }

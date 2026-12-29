@@ -87,7 +87,7 @@ import {
 } from './networks.js';
 import {LedgerRejection, sendToAnyNode} from './send-to-any-node.js';
 import type {LedgerResponse} from './send-to-any-node.js';
-import {VarnirError, classifyRejectionMessage} from './errors.js';
+import {VarnirError, classifyRejectionMessage, markRepeatSafe} from './errors.js';
 import {parsePlanLimit} from '@varnir/plan-limits';
 import {
   HOLD_DISABLE_DELAY_MS,
@@ -187,6 +187,10 @@ import {
   type QuotePayInvoiceOptions,
   type VarnirInvoicePayQuote,
 } from './ledger-invoices.js';
+import {BITCOIN_DEFAULT_PAYOUT_SPEED, PAYOUT_SPEEDS, type PayoutSpeed} from './payout-speeds.js';
+
+export {BITCOIN_DEFAULT_PAYOUT_SPEED, PAYOUT_SPEEDS} from './payout-speeds.js';
+export type {PayoutSpeed} from './payout-speeds.js';
 
 /** The literal name Varnir.Onboard passes to `newActivityStream` - part of the deterministic id's hash input, so it has to match exactly. */
 const IDENTITY_STREAM_NAME = 'identity';
@@ -1389,26 +1393,8 @@ export interface SendOptions {
   maxWithdrawalTenantFee?: string;
 }
 
-/**
- * The payout speeds an L1 withdrawal can ask for, in the order a picker
- * should show them (slowest and cheapest first). See `SendOptions.speed`.
- */
-export const PAYOUT_SPEEDS = ['economy', 'standard', 'instant'] as const;
-
-/** One of `PAYOUT_SPEEDS`. See `SendOptions.speed`. */
-export type PayoutSpeed = (typeof PAYOUT_SPEEDS)[number];
-
 /** What an L1 withdrawal gets when `SendOptions.speed` is omitted. */
 const DEFAULT_PAYOUT_SPEED: PayoutSpeed = 'economy';
-
-/**
- * The speed a Bitcoin payout is held and signed at when the signed `$i`
- * carries none: Varnir.CryptoTransfer's btcPreSignHold default. On Bitcoin
- * the speed is not only recorded - it sets the fee-rate cap the ledger holds
- * and minigate signs at - so `send()` puts `SendOptions.speed` into `$i`
- * there, and an omitted speed means this one.
- */
-export const BITCOIN_DEFAULT_PAYOUT_SPEED: PayoutSpeed = 'instant';
 
 /**
  * The route tag the scanner's `POST /api/withdrawals/speed` verifies
@@ -1958,6 +1944,8 @@ export class VarnirClient {
       if (error instanceof VarnirError && error.code === 'ALREADY_SETTLED') {
         return build(computedIdentity);
       }
+      // Onboarding the same key again returns the identity it already made.
+      markRepeatSafe(error);
       throw error;
     }
   }
@@ -2103,7 +2091,7 @@ export class VarnirClient {
   async createWallet(chain: VarnirChainInput, options?: GetWalletOptions): Promise<VarnirWallet> {
     const [wallet] = await this.claimAndAssign([{chain, keyMethod: options?.keyMethod ?? 'standard'}], options?.memberOf);
     if (options?.waitForIndex !== false) {
-      await this.waitForWalletIndex(wallet!.id, options?.indexTimeoutMs ?? 30_000);
+      await this.waitForWalletIndex([wallet!.id], options?.indexTimeoutMs);
     }
     return wallet!;
   }
@@ -2208,7 +2196,8 @@ export class VarnirClient {
     for (const gateway of this.config.gateways) {
       let claim: PregenClaim;
       try {
-        claim = await gatewayGet<PregenClaim>([gateway], suffix);
+        // Never shared: a claim takes a wallet out of the pool, so two claims must be two requests.
+        claim = await gatewayGet<PregenClaim>([gateway], suffix, {share: false});
       } catch (error) {
         lastError = error instanceof Error ? error.message : String(error);
         continue;
@@ -3473,7 +3462,7 @@ export class VarnirClient {
 
     const response = await sendToAnyNode(this.config.ledgerNodes, tx);
     if (!response.$umid) {
-      throw new Error('The ledger accepted the fill but returned no transaction id to track it by.');
+      throw new VarnirError('OUTCOME_UNKNOWN', 'The ledger accepted the fill but returned no transaction id to track it by.');
     }
     return {umid: response.$umid};
   }
@@ -3656,7 +3645,9 @@ export class VarnirClient {
    * refuse the order with APPROVAL_REQUIRED (state changed between the read
    * and the post, say), it raises THAT signed order for approval once and
    * returns `awaiting_approval` - the way `send()` returns a proposal when
-   * the ledger holds a transfer. It does not retry again after that.
+   * the ledger holds a transfer. It does not retry again after that. The same
+   * when one gateway asked for approval and another did not answer: the
+   * proposal names the same order, so it settles once whatever that one booked.
    */
   async placeOrder(opts: CreateOrderOptions): Promise<PlacedOrder> {
     if (await this.orderNeedsApprovalFor(opts)) return this.proposeOrder(opts);
@@ -3664,7 +3655,16 @@ export class VarnirClient {
     try {
       await this.postOrder(signed);
     } catch (error) {
-      if (error instanceof VarnirError && error.code === 'TREASURY_GATED') return this.submitOrderProposal(signed);
+      if (!(error instanceof VarnirError)) throw error;
+      if (error.code === 'TREASURY_GATED') return this.submitOrderProposal(signed);
+      if (error.cause instanceof VarnirError && error.cause.code === 'TREASURY_GATED') {
+        try {
+          return await this.submitOrderProposal(signed);
+        } catch (proposal) {
+          // A refused proposal does not settle whether the order is on a book.
+          throw proposal instanceof VarnirError && proposal.code === 'OUTCOME_UNKNOWN' ? proposal : error;
+        }
+      }
       throw error;
     }
     return {...signed, status: 'posted'};
@@ -3977,6 +3977,8 @@ export class VarnirClient {
       orderHash: signed.orderHash,
     });
 
+    // A gateway that answered did not book the order; one that did not answer may have.
+    let answered = 0;
     const results = await Promise.allSettled(
       this.config.gateways.map(async (baseUrl) => {
         const controller = new AbortController();
@@ -3990,15 +3992,21 @@ export class VarnirClient {
             body,
             signal: controller.signal,
           });
-          if (!response.ok) throw new Error(`gateway /order responded ${response.status}`);
+          if (!response.ok) {
+            // A 5xx can come from a proxy in front of a gateway that did book it.
+            if (response.status < 500) answered++;
+            throw new Error(`gateway /order responded ${response.status}`);
+          }
           const text = await response.text();
-          let parsed: unknown = text;
+          let parsed: unknown = null;
           try {
             parsed = JSON.parse(text);
           } catch {
-            // minigate can answer an error path in bare text — leave as-is.
+            // Not a gateway's answer; refused below.
           }
-          if (parsed && typeof parsed === 'object' && (parsed as {status?: string}).status === 'fail') {
+          const status = parsed && typeof parsed === 'object' ? (parsed as {status?: unknown}).status : undefined;
+          if (status === 'fail') {
+            answered++;
             // The gateway's open-orders plan cap (minigate order-plan-gate.ts).
             const planRefusal = parsePlanLimit(parsed);
             if (planRefusal) throw new VarnirError('PLAN_LIMIT', planRefusal.error, {planLimit: planRefusal});
@@ -4009,6 +4017,8 @@ export class VarnirClient {
             }
             throw new Error((parsed as {error?: string}).error || 'order rejected');
           }
+          // Only "ok" says it is booked; anything else (a proxy's page) says nothing.
+          if (status !== 'ok') throw new Error('gateway /order gave no readable answer');
           return parsed;
         } finally {
           clearTimeout(timer);
@@ -4017,17 +4027,21 @@ export class VarnirClient {
     );
 
     if (!results.some((r) => r.status === 'fulfilled')) {
-      for (const r of results) {
-        if (r.status === 'rejected' && r.reason instanceof VarnirError && r.reason.code === 'PLAN_LIMIT') throw r.reason;
-      }
-      for (const r of results) {
-        if (r.status === 'rejected' && r.reason instanceof VarnirError && r.reason.code === 'TREASURY_GATED') throw r.reason;
-      }
       const reasons = results
         .map((r) => (r.status === 'rejected' ? (r.reason instanceof Error ? r.reason.message : String(r.reason)) : ''))
         .filter(Boolean)
         .join('; ');
-      throw new Error(`No gateway accepted the order. ${reasons}`);
+      const refused = results.map((r) => (r.status === 'rejected' ? r.reason : null)).filter((e): e is VarnirError => e instanceof VarnirError);
+      const refusal = refused.find((e) => e.code === 'PLAN_LIMIT') ?? refused.find((e) => e.code === 'TREASURY_GATED');
+      if (results.length === 0) throw new VarnirError('NODE_UNREACHABLE', 'No gateway to post the order to.', {retryable: true});
+      // Any gateway that did not answer may have booked it, whatever the others said; placing it again signs a second order.
+      if (answered < results.length) {
+        throw new VarnirError('NODE_UNREACHABLE', `The order may be resting: not every gateway answered. Check your open orders before placing it again. ${reasons}`, {
+          retryable: false,
+          cause: refusal,
+        });
+      }
+      throw refusal ?? new Error(`No gateway accepted the order. ${reasons}`);
     }
   }
 
@@ -4231,7 +4245,9 @@ export class VarnirClient {
         // stable code rather than re-matching the English message text.
         const code =
           e instanceof VarnirError ? e.code : classifyRejectionMessage(e instanceof Error ? e.message : String(e));
-        if (code === 'ALREADY_SETTLED') {
+        // After a lost reply it can be OUR fill that settled the order, so the
+        // next order would be a second payment: the flagged error stops here.
+        if (code === 'ALREADY_SETTLED' && !(e instanceof LedgerRejection && e.afterTransportFailure)) {
           sawRaced = true;
           continue;
         }
@@ -5047,6 +5063,8 @@ export class VarnirClient {
       if (e instanceof LedgerRejection && /holds no membership record: there is nothing to leave/.test(e.message)) {
         return {umid: null, alreadyLeft: true};
       }
+      // Leaving again after a leave that did land answers alreadyLeft.
+      markRepeatSafe(e);
       throw e;
     }
     if (!response.$umid) {
@@ -5171,6 +5189,7 @@ export class VarnirClient {
         recoveryRecord: (id) => this.getRecovery(id),
         holds: () => this.listHeldPayments(),
         ...(options.alertSettings ? {alertSettings: options.alertSettings} : {}),
+        ...(options.notices ? {notices: options.notices} : {}),
       },
       options,
     );
@@ -5210,7 +5229,12 @@ export class VarnirClient {
 
     const tick = async () => {
       try {
-        const list = await this.listNotifications({kinds: options?.kinds, includeInfo: options?.includeInfo, alertSettings: options?.alertSettings});
+        const list = await this.listNotifications({
+          kinds: options?.kinds,
+          includeInfo: options?.includeInfo,
+          alertSettings: options?.alertSettings,
+          notices: options?.notices,
+        });
         if (stopped) return;
         if (list.incomplete.length) options?.onIncomplete?.(list.incomplete);
         for (const item of list.items) {
@@ -5616,6 +5640,11 @@ export class VarnirClient {
       ...(newWallets ? {newWallets: true} : {}),
     });
 
+    // A failure after the new wallets were assigned names the first of them: they are this identity's now.
+    const failed = (error: VarnirError): VarnirError => {
+      if (newWallets) error.walletId = newWallets[0]!.id;
+      return error;
+    };
     const response = await fetch(`${this.config.apiBaseUrl}/api/invoices`, {
       method: 'POST',
       headers: {
@@ -5623,16 +5652,20 @@ export class VarnirClient {
         ...buildApiKeyAuthHeaders('POST /api/invoices', bodyText, signingKey.publicKeyHex, signingKey.privateKeyHex),
       },
       body: bodyText,
+    }).catch((error: unknown) => {
+      // It may have been created; the same call again creates a second one.
+      const message = `The scanner did not answer POST /api/invoices: ${error instanceof Error ? error.message : String(error)}`;
+      throw failed(new VarnirError('NODE_UNREACHABLE', message, {cause: error, retryable: false}));
     });
     const body = (await response.json().catch(() => null)) as {id?: string; url?: string; error?: string} | null;
     const planRefusal = parsePlanLimit(body);
-    if (planRefusal) throw new VarnirError('PLAN_LIMIT', planRefusal.error, {planLimit: planRefusal});
+    if (planRefusal) throw failed(new VarnirError('PLAN_LIMIT', planRefusal.error, {planLimit: planRefusal}));
     if (!response.ok || !body?.id || !body.url) {
       // Classified, not a plain Error: this route is scope-gated
       // (verifyApiKeyAuth's 'invoices:create'), so a key without that
       // permission must surface as SCOPE_DENIED. Message is unchanged.
       const message = body?.error ?? `Creating the invoice failed (HTTP ${response.status}).`;
-      throw new VarnirError(classifyRejectionMessage(message), message);
+      throw failed(new VarnirError(classifyRejectionMessage(message), message));
     }
     return {
       id: body.id,
@@ -5669,7 +5702,7 @@ export class VarnirClient {
     // Priced by the invoice's currency class: a token invoice's sweep costs more on some chains.
     const invoice = {asset: currency === 'native' ? ('native' as const) : ('token' as const)};
     const wallets = await this.claimAndAssign(chains.map((chain) => ({chain, keyMethod, invoice})), spec.memberOf);
-    await Promise.all(wallets.map((wallet) => this.waitForWalletIndex(wallet.id, 30_000)));
+    await this.waitForWalletIndex(wallets.map((wallet) => wallet.id));
     return wallets;
   }
 
@@ -6077,23 +6110,35 @@ export class VarnirClient {
   }
 
   /**
-   * Waits for a newly assigned wallet to reach Varnir's own wallet index.
+   * Waits for newly assigned wallets to reach Varnir's own wallet index.
    *
    * Polls the exact source the invoice route itself checks, rather than
    * something that resolves sooner: the index is fed asynchronously by the
    * gateway pushing a `wallet-assigned` event, so a live ledger read would
    * come back true seconds before an invoice against that wallet stops
    * failing with "Every wallet must belong to this identity."
+   *
+   * The assignment has committed by now, so a timeout is never retryable: the
+   * same call again would claim another wallet. It names the wallets instead.
    */
-  private async waitForWalletIndex(walletId: string, timeoutMs: number): Promise<void> {
+  private async waitForWalletIndex(walletIds: string[], timeoutMs = VarnirClient.walletIndexTimeoutMs): Promise<void> {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       const wallets = await this.listWallets().catch(() => [] as VarnirWallet[]);
-      if (wallets.some((wallet) => wallet.id === walletId)) return;
+      if (walletIds.every((id) => wallets.some((wallet) => wallet.id === id))) return;
       await delay(1_000);
     }
-    throw new Error(`Wallet ${walletId} was assigned on-chain but has not reached Varnir's wallet index after ${timeoutMs}ms.`);
+    const error = new VarnirError(
+      'NODE_UNREACHABLE',
+      `Wallet ${walletIds.join(', ')} was assigned on-chain but has not reached Varnir's wallet index after ${timeoutMs}ms. It is yours: use it, do not claim another.`,
+      {retryable: false},
+    );
+    error.walletId = walletIds[0];
+    throw error;
   }
+
+  /** How long waitForWalletIndex waits by default. Not readonly so tests can shorten it. */
+  private static walletIndexTimeoutMs = 30_000;
 
   private async apiGet<T>(path: string): Promise<T> {
     // Deliberately no extra request headers: this has to stay a CORS

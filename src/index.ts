@@ -9,11 +9,15 @@ export {
   normaliseTokenAddress,
   isIdentityId,
   API_KEY_PERMISSIONS,
-  PAYOUT_SPEEDS,
-  BITCOIN_DEFAULT_PAYOUT_SPEED,
 } from './varnir-client.js';
+// The payout speeds without the client (payout-speeds.ts).
+export {PAYOUT_SPEEDS, BITCOIN_DEFAULT_PAYOUT_SPEED} from './payout-speeds.js';
+export type {PayoutSpeed} from './payout-speeds.js';
 /** `$expire` on every ledger transaction, stamped before signing (expiry.ts). Import these rather than restating the window. */
 export {LEDGER_TX_TTL_MS, stampExpiry, ensureExpiry} from './expiry.js';
+/** `$tx.$data` on an entry that writes its contract's data (Activeledger 5.13.0, build 51300; contract-data.ts). */
+export {CONTRACT_DATA_FLAG, CONTRACT_DATA_WRITERS, writesContractData, declareContractData} from './contract-data.js';
+export type {ContractDataWriter} from './contract-data.js';
 export type {
   VarnirClientOptions,
   OnboardOptions,
@@ -22,7 +26,6 @@ export type {
   GetWalletOptions,
   WalletMemberOf,
   SendOptions,
-  PayoutSpeed,
   CreateInvoiceOptions,
   CreateScannerInvoiceOptions,
   RegisterInvoiceOptions,
@@ -114,6 +117,7 @@ export {
   planNotifications,
   protectionOffNotifications,
   alertSettingsNotifications,
+  noticeNotifications,
   sortNotifications,
   APPLIED_CHANGE_SHOWN_MS,
   PLAN_REMINDER_LEAD_MS,
@@ -129,6 +133,7 @@ export type {
   NotificationFactValue,
   ListNotificationsOptions,
   AlertSettingsState,
+  StoredNotice,
   HeldPayment,
   PendingTreasurySummary,
   ProposalState,
@@ -187,23 +192,14 @@ export {
   generateKeyPair,
   deriveKeyPairFromPhrase,
 
-  keyTypeOf,
-  onWirePublicKey,
-  samePublicKey,
   signPayload,
   verifyPayload,
-  POST_QUANTUM_KEY_TYPES,
-  DEFAULT_KEY_TYPE,
 } from './pq-keys.js';
-export type {VarnirKeyType} from './pq-keys.js';
-export {
-  SIGNED_MESSAGE_PREFIX,
-  MAX_SIGNED_MESSAGE_BYTES,
-  signedMessageText,
-  signedMessageProblem,
-  signMessage,
-  verifyMessage,
-} from './signed-message.js';
+// The key types and key-string helpers without cryptography (key-type.ts): importing them does not load the signers.
+export {keyTypeOf, onWirePublicKey, samePublicKey, POST_QUANTUM_KEY_TYPES, DEFAULT_KEY_TYPE} from './key-type.js';
+export type {VarnirKeyType} from './key-type.js';
+export {SIGNED_MESSAGE_PREFIX, MAX_SIGNED_MESSAGE_BYTES, signedMessageText, signedMessageProblem} from './signed-message-text.js';
+export {signMessage, verifyMessage} from './signed-message.js';
 export {
   MARKETS_ACCESS_JOIN_PREFIX,
   MARKETS_ACCESS_LEAVE_PREFIX,
@@ -417,7 +413,7 @@ export type {
   EffectivePlan,
 } from '@varnir/plan-limits';
 export {advancedOfferedOn, advancedSupportedOn} from './advanced-wallets.js';
-export {gatewayGet, gatewayPost} from './gateway-get.js';
+export {gatewayGet, gatewayGetFromAny, gatewayPost, setGatewayReadSharing} from './gateway-get.js';
 export {
   verifyWebhookSignature,
   verifyWebhookRequest,

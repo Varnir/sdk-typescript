@@ -1,4 +1,7 @@
 import {signPayload, verifyPayload} from './pq-keys.js';
+import {signedMessageProblem, signedMessageText} from './signed-message-text.js';
+
+export {MAX_SIGNED_MESSAGE_BYTES, SIGNED_MESSAGE_PREFIX, signedMessageProblem, signedMessageText} from './signed-message-text.js';
 
 /**
  * Signed messages: a person signs a short text with one of their identity's
@@ -21,27 +24,6 @@ import {signPayload, verifyPayload} from './pq-keys.js';
  * through the SDK crypto provider. Verify with the key as the signer's wallet
  * reports it (0x-hex for secp256k1, '<type>:<base64>' for post-quantum).
  */
-export const SIGNED_MESSAGE_PREFIX = '\x19Varnir Signed Message:\n';
-
-/** A message is something a person reads before signing; this keeps it readable, and bounded. */
-export const MAX_SIGNED_MESSAGE_BYTES = 2048;
-
-function utf8Length(value: string): number {
-  return new TextEncoder().encode(value).length;
-}
-
-/** The exact text a signed message's signature covers. */
-export function signedMessageText(message: string): string {
-  return `${SIGNED_MESSAGE_PREFIX}${utf8Length(message)}${message}`;
-}
-
-/** Why a message can't be signed, or null when it can. */
-export function signedMessageProblem(message: unknown): string | null {
-  if (typeof message !== 'string' || message.trim() === '') return 'Enter a message to sign.';
-  if (utf8Length(message) > MAX_SIGNED_MESSAGE_BYTES) return `A signed message can be at most ${MAX_SIGNED_MESSAGE_BYTES} bytes.`;
-  return null;
-}
-
 /** Signs `message` as a Varnir signed message. Returns the base64 signature. */
 export function signMessage(message: string, privateKeyHex: string): string {
   const problem = signedMessageProblem(message);

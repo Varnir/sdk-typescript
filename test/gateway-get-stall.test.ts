@@ -11,6 +11,7 @@ import {createServer, type Server} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {after, before, test} from 'node:test';
 import {gatewayGet, gatewayPost} from '../src/gateway-get';
+import {MinigateTransport} from '../src/minigate-transport';
 
 let server: Server;
 let base = '';
@@ -75,4 +76,19 @@ test('gatewayPost: the same stall is abandoned too (it already kept its timer th
 
 test('gatewayGet: a fast gateway is unaffected by the deadline (no early abort after the body arrives)', async () => {
   for (let i = 0; i < 20; i++) assert.equal((await gatewayGet<{from: string}>([base], `/n${i}`, {timeoutMs: 1000})).from, `/n${i}`);
+});
+
+test('MinigateTransport: a gateway that stalls mid-body fails at timeoutMs instead of hanging', {timeout: 5000}, async () => {
+  const t = new MinigateTransport({baseUrl: `${base}/stall`, timeoutMs: 200});
+  const t0 = Date.now();
+  // The rejection must be the transport's own abort, not `within` giving up on a hang.
+  await assert.rejects(within(t.getWallet('0xabc'), 3000), (error: Error) => !/still pending/.test(error.message));
+  // resolveL1Deposit maps any failure to null, a stall included.
+  assert.equal(await within(t.resolveL1Deposit('0xdead'), 3000), null);
+  assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0} ms`);
+});
+
+test('MinigateTransport: a fast gateway is unaffected by the deadline', async () => {
+  const t = new MinigateTransport({baseUrl: base, timeoutMs: 1000});
+  assert.deepEqual(await t.getReceipt('u1'), {status: 'ok', from: '/receipt/u1'});
 });

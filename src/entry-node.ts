@@ -100,12 +100,6 @@ export async function sendToStreamNode(
     try {
       return await sendToAnyNode(ordered, tx, sendOptions);
     } catch (e) {
-      // On a resend, "Transaction Exists" means an earlier send of these exact bytes is on the ledger: it may have
-      // committed after all. Never a clean refusal the caller may edit and send again (it could pay twice), so it is
-      // marked an unknown outcome, the flag every caller already reads that way.
-      if (attempt > 1 && e instanceof LedgerRejection && /Transaction Exists/.test(e.message)) {
-        throw new LedgerRejection(e.message, {afterTransportFailure: true});
-      }
       const retry = e instanceof LedgerRejection && !e.afterTransportFailure && isLockRefusal(e.message) && attempt < attempts;
       if (!retry) throw e;
       await sleep(lockRetryDelayMs(attempt, options.baseDelayMs ?? 250, random));

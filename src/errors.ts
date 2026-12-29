@@ -38,7 +38,11 @@ import type {PlanLimitRefusal} from '@varnir/plan-limits';
  * - `NOT_FOUND`            a referenced id doesn't exist / isn't the type expected.
  * - `VALIDATION`           malformed request, caught client-side or by the
  *                          contract's own format checks.
- * - `NODE_UNREACHABLE`     no node/gateway answered, or all timed out.
+ * - `NODE_UNREACHABLE`     no node/gateway answered, or all timed out. For a
+ *                          read, nothing happened (`retryable: true`). For a
+ *                          submitted write, a node may have committed it and
+ *                          lost the reply: `retryable` is false, check the
+ *                          result before calling again.
  * - `POLICY_PER_TX_EXCEEDED`     a spend-policy rule refused the movement:
  *                                the amount exceeds the key's per-tx ceiling.
  * - `POLICY_ASSET_DENIED`        a spend-policy rule refused the movement:
@@ -267,15 +271,24 @@ export function parseRepeatRefusal(message: string): {priorUmid: string; priorAt
 }
 
 /**
- * Which codes are BLINDLY retryable - i.e. safe to retry by resending without
- * the caller changing anything. Per core-contract.md section 6/7, that is ONLY
- * `NODE_UNREACHABLE` (a node didn't answer; another might). Everything else is
- * either terminal, or retryable only after the caller fixes the request or
- * builds a brand-new signed object (a new `$expire`/`salt`) - which is not a
- * blind resend, so it is deliberately reported as `retryable: false` here.
+ * Which codes are BLINDLY retryable - i.e. the caller may make the same call
+ * again without changing or checking anything. Per core-contract.md section
+ * 6/7, that is ONLY `NODE_UNREACHABLE` (a node didn't answer; another might),
+ * and not even that when the call submitted a write: calling again signs a NEW
+ * transaction, and the first one may have committed. The places that submit
+ * pass `retryable: false` for that. Everything else is either terminal, or
+ * retryable only after the caller fixes the request.
  */
 function isBlindlyRetryable(code: VarnirErrorCode): boolean {
   return code === 'NODE_UNREACHABLE';
+}
+
+/**
+ * For the calls whose repeat the SDK itself makes safe (it finds what the first
+ * call did instead of doing it twice): a submit nobody answered stays retryable.
+ */
+export function markRepeatSafe(error: unknown): void {
+  if (error instanceof VarnirError && error.code === 'NODE_UNREACHABLE') (error as {retryable: boolean}).retryable = true;
 }
 
 /**
@@ -286,7 +299,12 @@ function isBlindlyRetryable(code: VarnirErrorCode): boolean {
 export class VarnirError extends Error {
   /** The stable failure kind. Branch on this instead of on `.message`. */
   readonly code: VarnirErrorCode;
-  /** True only when a blind resend is safe (NODE_UNREACHABLE). See isBlindlyRetryable. */
+  /**
+   * True only when the same call may be made again without checking anything:
+   * NODE_UNREACHABLE from a read, or before anything was sent. False when a
+   * submitted write got no answer: it may have committed, and calling again
+   * signs a new transaction, which can pay twice.
+   */
   readonly retryable: boolean;
   /**
    * Set only when `code === 'IDENTITY_RECOVERED'`: the successor identity id
@@ -326,7 +344,7 @@ export class VarnirError extends Error {
    * of the wallet (the refuse-mode clash). Never parsed from a node's message: an error built from node text has none.
    */
   nextFreeAmount?: string;
-  /** createInvoice: the wallet this call claimed, when a later step failed. Pass it as `walletId` on the retry. */
+  /** The wallet this call claimed, when a later step failed: it is yours, so use it (createInvoice: as `walletId`), do not claim another. */
   walletId?: string;
   /**
    * createInvoice ALREADY_SETTLED after "Transaction Exists": the invoice this retry token already made, now paid,
@@ -337,7 +355,7 @@ export class VarnirError extends Error {
   constructor(
     code: VarnirErrorCode,
     message: string,
-    details?: {holdId?: string; holdUntil?: string; planLimit?: PlanLimitRefusal; committedUmid?: string; cause?: unknown},
+    details?: {holdId?: string; holdUntil?: string; planLimit?: PlanLimitRefusal; committedUmid?: string; retryable?: boolean; cause?: unknown},
   ) {
     // `cause` is the standard Error cause: the underlying failure (e.g. the
     // gateway read that failed), kept for a caller that wants to inspect it.
@@ -348,7 +366,7 @@ export class VarnirError extends Error {
     Object.setPrototypeOf(this, new.target.prototype);
     this.name = 'VarnirError';
     this.code = code;
-    this.retryable = isBlindlyRetryable(code);
+    this.retryable = details?.retryable ?? isBlindlyRetryable(code);
     if (code === 'IDENTITY_RECOVERED') {
       const match = IDENTITY_RECOVERED_PATTERN.exec(message);
       if (match) this.newIdentity = match[1];

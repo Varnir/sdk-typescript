@@ -148,12 +148,11 @@ test('a transaction with no shared stream is sent exactly as sendToAnyNode: list
   assert.deepEqual(hits, ['http://n0/']);
 });
 
-test('"Transaction Exists" on a resend after a lock refusal is an unknown outcome, not a clean refusal', async () => {
+test('"Transaction Exists" is an unknown outcome, not a clean refusal, on a resend after a lock refusal and on the first send', async () => {
   await withFetch((_u, n) => (n === 1 ? refusal('Busy Locks') : refusal('Transaction Exists : abc')), async () => {
     await assert.rejects(sendToStreamNode(NODES, shardTx(id('7')), {tenantId: id('a'), sleep: async () => {}}), (e: unknown) => e instanceof LedgerRejection && e.afterTransportFailure);
   });
-  // On the first send it is the ledger's own answer, passed through as it was.
   await withFetch(() => refusal('Transaction Exists : abc'), async () => {
-    await assert.rejects(sendToStreamNode(NODES, shardTx(id('7')), {tenantId: id('a')}), (e: unknown) => e instanceof LedgerRejection && !e.afterTransportFailure);
+    await assert.rejects(sendToStreamNode(NODES, shardTx(id('7')), {tenantId: id('a')}), (e: unknown) => e instanceof LedgerRejection && e.afterTransportFailure);
   });
 });

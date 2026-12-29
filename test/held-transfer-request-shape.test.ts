@@ -54,7 +54,7 @@ function stub(identity: string, meta: unknown, proposalDoc: unknown, wallets: un
       new Response(JSON.stringify(body), {status: 200, headers: {'content-type': 'application/json'}});
     if (init?.body !== undefined) {
       cap.sent.push(JSON.parse(String(init.body)));
-      return json({$umid: 'umid-sent'});
+      return json({$umid: 'umid-sent', $summary: {total: 1, vote: 1, commit: 1}});
     }
     if (url.includes('/wallets')) {
       cap.walletListReads++;
