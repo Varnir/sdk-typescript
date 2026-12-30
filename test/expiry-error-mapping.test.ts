@@ -99,6 +99,7 @@ const contractRefusals = [
   'Key Expiry Invalid - expire must be an absolute ISO 8601 instant with an explicit zone, e.g. 2030-01-01T00:00:00Z',
   'Key Expiry Invalid - expire must be in the future',
   'Key Expiry Refused - the owner key cannot be given an expiry',
+  'Keys - add names the owner key: adding it again would replace it and leave the identity without that owner',
   "Key Expiry Refused - this is the identity's last authority without an expiry, and every authority expiring would lock the identity out",
 ];
 for (const msg of contractRefusals) {
