@@ -187,8 +187,11 @@ import {
   type QuotePayInvoiceOptions,
   type VarnirInvoicePayQuote,
 } from './ledger-invoices.js';
+import type {ApiKeyPermission} from './api-key-permissions.js';
 import {BITCOIN_DEFAULT_PAYOUT_SPEED, PAYOUT_SPEEDS, type PayoutSpeed} from './payout-speeds.js';
 
+export {API_KEY_PERMISSIONS} from './api-key-permissions.js';
+export type {ApiKeyPermission} from './api-key-permissions.js';
 export {BITCOIN_DEFAULT_PAYOUT_SPEED, PAYOUT_SPEEDS} from './payout-speeds.js';
 export type {PayoutSpeed} from './payout-speeds.js';
 
@@ -439,26 +442,6 @@ export interface KeyPairHex {
   privateKeyHex: string;
   publicKeyHex: string;
 }
-
-/**
- * The permission vocabulary a key can be scoped to.
- *
- * NOT an artefact of the retired D1 api_keys store, despite the name. These
- * are the scopes a LEDGER key carries: `KeyScope` is built from this,
- * `addKey({scopes})` writes exactly these literals into the key's on-ledger
- * restrictions, and scanner-web's ledger-key header auth checks them. The name
- * is historical; renaming it would be a break with nothing behind it.
- *
- * scanner-web re-declares the same list on its own side (this package can't
- * import server-side code), so the two have to stay in sync by hand.
- */
-export const API_KEY_PERMISSIONS = [
-  'invoices:create',
-  'webhooks:manage',
-  'payments:send',
-  'treasury:approve',
-] as const;
-export type ApiKeyPermission = (typeof API_KEY_PERMISSIONS)[number];
 
 /**
  * A token this network credits, as the on-ledger registry describes it.
@@ -4801,6 +4784,20 @@ export class VarnirClient {
     if (options.expire !== undefined) {
       await this.checkKeyExpire(options.expire, publicKey);
       add.expire = options.expire;
+    }
+    // Adding a key that is already attached REPLACES it (Activeledger keeps one
+    // authority per key, last write winning), and Varnir.Keys refuses the owner
+    // key only when an expiry is set. So this would take the owner's stake away
+    // and leave an identity nobody can re-key. Only the owner key can sign a key
+    // change, so the key signing this one is the owner's.
+    if (
+      VarnirClient.computeIdentity(publicKey) === this.identity ||
+      (this.publicKeyHex && samePublicKey(onWirePublicKey(this.publicKeyHex).publicKey, publicKey))
+    ) {
+      throw new VarnirError(
+        'VALIDATION',
+        "addKey: that is this identity's own stake-100 owner key. Adding it would replace it with a lesser key, and nothing could re-key the identity again.",
+      );
     }
     // `periodCap` without `windowMs` is a cap with no window to be a cap OVER.
     // The contract stores restrictions verbatim, so such a rule is written

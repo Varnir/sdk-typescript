@@ -72,6 +72,16 @@ async function main() {
       JSON.stringify(sent.$tx.$i.owner.treasury) === '{"TRX-NILE.#native":"0"}',
       JSON.stringify(sent.$tx.$i.owner.treasury));
 
+    // Adding the owner's own key REPLACES it (setAuthorities keeps one authority per key), so no role may.
+    const ownerKey = client().publicKeyHex as string;
+    for (const role of ['proposer', 'dual', 'verifier', 'readonly', 'offledger'] as const) {
+      for (const publicKeyHex of [ownerKey, ownerKey.replace(/^0x/, '').toUpperCase()]) {
+        sent = undefined as never;
+        const refused = await client().addKey({publicKeyHex, role}).then(() => null, (e: {code?: string}) => e);
+        check(`the owner's own key is refused as ${role}, and nothing is sent`, refused?.code === 'VALIDATION' && sent === undefined);
+      }
+    }
+
     await client().addKey({publicKeyHex: 'bb', role: 'verifier'});
     check('a verifier key asks for verify-only', sent.$tx.$i.owner.verifyOnly === true);
     check('a verifier key still arms approval', sent.$tx.$i.owner.treasury === '0');
@@ -79,6 +89,17 @@ async function main() {
     await client().addKey({publicKeyHex: 'bb', role: 'dual'});
     check('a dual key does NOT ask for verify-only', sent.$tx.$i.owner.verifyOnly === undefined,
       JSON.stringify(sent.$tx.$i.owner.verifyOnly));
+
+    // The key the identity was computed from is the owner's, whichever key is signing.
+    const founder = new VarnirClient({
+      network: 'testnet',
+      identity: VarnirClient.computeIdentity(ownerKey),
+      privateKeyHex: '2'.repeat(64),
+      endpoints: {ledgerNodes: ['http://node.invalid'], contracts: {keys: KEYS_CONTRACT}},
+    });
+    sent = undefined as never;
+    const founderRefused = await founder.addKey({publicKeyHex: ownerKey, role: 'proposer'}).then(() => null, (e: {code?: string}) => e);
+    check("the key an identity's ID comes from is refused, whichever key signs", founderRefused?.code === 'VALIDATION' && sent === undefined);
 
     await client().setApprovalThreshold('-1');
     check('setApprovalThreshold changes the threshold without touching keys',

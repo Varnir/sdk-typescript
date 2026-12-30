@@ -8,8 +8,10 @@ export {
   publicKeyForPrivateKey,
   normaliseTokenAddress,
   isIdentityId,
-  API_KEY_PERMISSIONS,
 } from './varnir-client.js';
+// The permission names without the client (api-key-permissions.ts).
+export {API_KEY_PERMISSIONS} from './api-key-permissions.js';
+export type {ApiKeyPermission} from './api-key-permissions.js';
 // The payout speeds without the client (payout-speeds.ts).
 export {PAYOUT_SPEEDS, BITCOIN_DEFAULT_PAYOUT_SPEED} from './payout-speeds.js';
 export type {PayoutSpeed} from './payout-speeds.js';
@@ -58,7 +60,6 @@ export type {
   VarnirInvoicePayQuote,
   VarnirInvoiceRecord,
   VarnirWebhookSettings,
-  ApiKeyPermission,
   KeyMethod,
   KeyPairHex,
   VarnirDepositStatus,

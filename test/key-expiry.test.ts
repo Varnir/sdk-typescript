@@ -143,10 +143,14 @@ async function main() {
       String(owner),
     );
 
-    // The owner refusal is expiry-only: adding the owner key WITHOUT a
-    // lifetime is a no-op re-add, not something this guard should block.
-    await client().addKey({publicKeyHex: OWNER_PUBLIC, role: 'proposer'});
-    check('the same key with no expire is not refused', sent.$tx.$i.owner.add.public.length > 0);
+    // Without a lifetime it is refused too: adding a key that is already
+    // attached REPLACES it.
+    const readded = await rejection(() => client().addKey({publicKeyHex: OWNER_PUBLIC, role: 'proposer'}));
+    check(
+      'the owner key with no expire is refused as well',
+      readded instanceof VarnirError && readded.code === 'VALIDATION' && readded.message.includes('owner key'),
+      String(readded),
+    );
 
     // Every authority already carries an expire, so giving this new key one
     // too would leave the identity with nothing permanent. A far-future date
