@@ -12,6 +12,8 @@ const CASES: Array<[string, string]> = [
   ['Owner send needs exactly one stake-100 owner key: co-sign keys cannot add up to the owner', 'NOT_OWNER'],
   ['Maker: an owner trade needs exactly one stake-100 owner key; co-sign keys cannot add up to the owner', 'NOT_OWNER'],
   ['Party A: an owner trade needs exactly one stake-100 owner key; co-sign keys cannot add up to the owner', 'NOT_OWNER'],
+  // Reads as NOT_OWNER in every SDK already: they all match "incorrect signing key".
+  ['Onboard - incorrect signing key: the key being onboarded must sign the transaction itself ($selfsign, $i.otk)', 'NOT_OWNER'],
   ['Onboard - extraIdentities is not accepted; add further keys with Varnir.Keys after onboarding', 'VALIDATION'],
   ['Recovery start - carryKeys may only name stake-0 or stake-80 keys', 'VALIDATION'],
 ];
