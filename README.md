@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme-header-dark.png">
+  <img alt="Varnir" src="assets/readme-header-light.png">
+</picture>
+
 # @varnir/chain-client
 
 The Varnir SDK: onboard an identity, get a wallet, read balances, send
