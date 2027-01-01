@@ -4,6 +4,19 @@ All notable changes to `@varnir/chain-client`.
 
 ## Unreleased
 
+### Added: "This account can trade" (2027-01-01)
+
+- `getTrading(identity?)`: whether an account can trade right now, and the time of a pending turn-on.
+- `setTrading(enabled)`: the owner key only. Off applies at once; on takes effect 24 hours later and can be stopped until
+  then with `setTrading(false)`.
+- `setWithdrawalHold(true)` now also turns trading off, and turning protection off does not turn trading back on. **A bot that
+  trades and has ever had protection on needs `setTrading(true)` and 24 hours.**
+- `listNotifications` lists a pending turn-on (`trading.turning_on`).
+- New codes: `TRADING_OFF`, `TRADING_OWNER_KEY_REQUIRED`, `TRADING_NOT_PENDING`, `PROTECTED_FEE_TOO_HIGH` and
+  `PROTECTED_FEE_LIMIT`. They were `CONTRACT_REJECTED`.
+
+The network answers these only once the contracts with the trading switch are deployed.
+
 ### Fixed: `addKey` refuses the identity's own owner key (2026-12-30)
 
 Adding a key that is already attached replaces it on the ledger, so adding the owner's own key, in any role, would have

@@ -12,6 +12,7 @@
  * "nothing needs you": a wallet must say "couldn't check" rather than an empty all-clear.
  */
 import {effectiveRecoveryConfig, isRecoveryConfigured, type RecoveryConfig, type RecoveryRecord} from './recovery.js';
+import {readTradingSetting} from './trading.js';
 import {readWithdrawalHoldSetting} from './withdrawal-hold.js';
 
 /** `action`: needs you now. `security`: worth knowing, about your account's safety. `info`: everything else. */
@@ -25,6 +26,7 @@ export type NotificationKind =
   | 'approval.needed'
   | 'withdrawal.held'
   | 'withdrawal.protection_off'
+  | 'trading.turning_on'
   | 'plan.reminder'
   | 'alerts.change_pending'
   | 'alerts.no_channel'
@@ -373,6 +375,32 @@ export function protectionOffNotifications(identity: string, stream: Record<stri
   ];
 }
 
+// ── "This account can trade" ─────────────────────────────────────────────
+
+/**
+ * A pending turn-on of trading, from the identity's own `trading` setting: it needs the owner now, because once it
+ * applies whoever holds the key can trade the balance away. Derived from the ledger, so an owner with no phone,
+ * Telegram or email sees it on opening the wallet. Nothing once it has taken effect or was stopped.
+ */
+export function tradingNotifications(identity: string, stream: Record<string, unknown>, now: number): NotificationItem[] {
+  const {enableAt} = readTradingSetting(stream, now);
+  if (!enableAt) return [];
+  const umid = str((stream.trading as {id?: unknown}).id);
+  return [
+    {
+      id: `trading.turning_on:${umid ?? enableAt}`,
+      kind: 'trading.turning_on',
+      identity,
+      tier: 'action',
+      source: {ledger: umid ?? identity},
+      at: null,
+      expiresAt: enableAt,
+      route: '/wallet/security',
+      facts: {state: 'pending', enableAt},
+    },
+  ];
+}
+
 // ── plan ──────────────────────────────────────────────────────────────────
 
 const PAID = new Set(['lite', 'hobbyist', 'trader']);
@@ -545,6 +573,7 @@ export async function collectNotifications(
     protectionOn = readWithdrawalHoldSetting(doc, now).enabled;
     items.push(...planNotifications(identity, doc, now));
     items.push(...protectionOffNotifications(identity, doc, now));
+    items.push(...tradingNotifications(identity, doc, now));
     const pending = doc.pendingTreasury;
     if (!pending || typeof pending !== 'object') return;
     await Promise.all(

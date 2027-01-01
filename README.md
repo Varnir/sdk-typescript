@@ -184,6 +184,10 @@ on. Once on, `await client.setWithdrawalHold(false)` turns it off - owner key
 only, and it takes effect 24 hours later (`effectiveAt`). `learnKnownAddresses(signStreamIds)`
 teaches it the recipients you have already paid.
 
+On a network whose contracts have the trading switch, turning protection on also turns trading off: swaps, order fills and market matches are refused with `TRADING_OFF`, for
+either side. `await client.setTrading(true)` (owner key) turns it on 24 hours later, whether protection is on or off, and
+`getTrading()` says where it stands. Turning protection off does not turn trading back on. TypeScript only for now.
+
 Every port has these hold methods (named in its language's style) and reads a
 hold off a send result; `results.json` pins what they return.
 

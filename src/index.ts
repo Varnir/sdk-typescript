@@ -117,6 +117,7 @@ export {
   holdNotifications,
   planNotifications,
   protectionOffNotifications,
+  tradingNotifications,
   alertSettingsNotifications,
   noticeNotifications,
   sortNotifications,
@@ -363,6 +364,9 @@ export {
   HOLD_DISABLE_DELAY_MS,
   HOLD_MAX_ATTEMPTS,
 } from './withdrawal-hold.js';
+/** "This account can trade", read off an identity stream as the contracts read it. See trading.ts. */
+export {readTradingSetting, TRADING_ENABLE_DELAY_MS} from './trading.js';
+export type {TradingSetting} from './trading.js';
 /**
  * Address-poisoning check: is a destination a lookalike of an address the user already knows (first 3 + last 4
  * characters, case rules per kind). The one rule every client uses. See address-lookalike.ts and

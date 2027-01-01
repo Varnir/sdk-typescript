@@ -105,6 +105,7 @@ import {
 } from './withdrawal-hold.js';
 
 export type {TransferHold, TransferHoldState, WithdrawalHoldSetting} from './withdrawal-hold.js';
+import {TRADING_ENABLE_DELAY_MS, readTradingSetting, type TradingSetting} from './trading.js';
 import {
   getWalletCheck as getWalletCheckFlow,
   listWalletChecks as listWalletChecksFlow,
@@ -6202,7 +6203,7 @@ export class VarnirClient {
    * tenant's shard (a release naming `$o.tenant`), so it enters at that tenant family's node like every tenant write.
    */
   private async submitHoldTx(
-    entry: 'holdrelease' | 'holdcancel' | 'holdconfig' | 'holdlearn',
+    entry: 'holdrelease' | 'holdcancel' | 'holdconfig' | 'holdlearn' | 'tradingconfig',
     action: string,
     $tx: Record<string, unknown>,
     entryTenant?: string,
@@ -6541,13 +6542,64 @@ export class VarnirClient {
     // The pending turn-off's time, from `$responses` (the contract returns
     // `{withdrawHold: {enabled, disableAt}, effectiveAt}`), else read back off
     // the identity stream, else estimated from the 24-hour delay.
-    const fromResponses = disableAtFromResponses(response.$responses);
+    const fromResponses = effectiveAtFromResponses(response.$responses);
     if (fromResponses) return {umid: response.$umid, effectiveAt: fromResponses};
     const setting = await this.getWithdrawalHoldSetting().catch(() => null);
     return {
       umid: response.$umid,
       effectiveAt: setting?.disableAt ?? new Date(submittedAt + HOLD_DISABLE_DELAY_MS).toISOString(),
     };
+  }
+
+  /**
+   * "This account can trade", for this identity or the one named: whether it can trade right now, and a pending
+   * turn-on. With nothing stored, an account trades unless new-recipient protection is on; this applies that rule, so
+   * an app never reads the protection setting for it.
+   */
+  async getTrading(identity: string = this.identity): Promise<TradingSetting> {
+    const stream = VarnirClient.requireStreamDoc(
+      await gatewayGet<Record<string, unknown>>(this.config.gateways, `/console/stream/${encodeURIComponent(identity)}`),
+      `getTrading: the stream state for '${identity}'`,
+    );
+    return readTradingSetting(stream);
+  }
+
+  /**
+   * Turns "This account can trade" on or off. Both need the OWNER key. Off applies at once: the account's open orders
+   * can't fill, and it can't swap. On takes effect 24 hours later (`enableAt`), and the owner can stop it until then
+   * with `setTrading(false)`; asking again while one is pending keeps the first time. Turning new-recipient protection
+   * on turns trading off, and turning protection off does not turn it back on.
+   */
+  async setTrading(enabled: boolean): Promise<{umid: string; enabled: boolean; enableAt?: string; effectiveAt: string}> {
+    if (typeof enabled !== 'boolean') {
+      throw new VarnirError('VALIDATION', 'setTrading: `enabled` must be true or false.');
+    }
+    if (!(await this.signsWithOwnerKey('setTrading'))) {
+      throw new VarnirError(
+        'TRADING_OWNER_KEY_REQUIRED',
+        'Turning trading on or off needs the identity\'s owner key (stake 100). This client signs with another key.',
+      );
+    }
+    const submittedAt = Date.now();
+    const response = await this.submitHoldTx('tradingconfig', 'setTrading', {
+      $i: {owner: {$stream: this.identity, enabled}},
+      $r: {},
+    });
+    const umid = response.$umid;
+    const now = new Date(submittedAt).toISOString();
+    if (!enabled) return {umid, enabled, effectiveAt: effectiveAtFromResponses(response.$responses) ?? now};
+
+    // `{trading: {enabled, enableAt?}, effectiveAt}` from `$responses`, else read back off the identity stream, else the
+    // 24-hour delay: an account that could already trade has no time to wait for.
+    const effectiveAt = effectiveAtFromResponses(response.$responses);
+    if (effectiveAt) {
+      const pending = (response.$responses as {trading?: {enableAt?: unknown}}[]).some((r) => typeof r?.trading?.enableAt === 'string');
+      return {umid, enabled, ...(pending ? {enableAt: effectiveAt} : {}), effectiveAt};
+    }
+    const setting = await this.getTrading().catch(() => null);
+    if (setting?.on) return {umid, enabled, effectiveAt: now};
+    const enableAt = setting?.enableAt ?? new Date(submittedAt + TRADING_ENABLE_DELAY_MS).toISOString();
+    return {umid, enabled, enableAt, effectiveAt: enableAt};
   }
 
   /**
@@ -6955,8 +7007,8 @@ function addedFromResponses(responses: unknown): number | null {
   return null;
 }
 
-/** holdconfig's `returnToRemote` - `{withdrawHold: {enabled, disableAt?}, effectiveAt}`. Null when absent. */
-function disableAtFromResponses(responses: unknown): string | null {
+/** When a setting applies, from `returnToRemote`: holdconfig's `{withdrawHold: {enabled, disableAt?}, effectiveAt}` or tradingconfig's `{trading, effectiveAt}`. Null when absent. */
+function effectiveAtFromResponses(responses: unknown): string | null {
   if (!Array.isArray(responses)) return null;
   for (const r of responses) {
     if (!r || typeof r !== 'object') continue;

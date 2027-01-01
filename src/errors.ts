@@ -90,6 +90,17 @@ import type {PlanLimitRefusal} from '@varnir/plan-limits';
  *                                100). Agent and treasury keys are refused.
  * - `HOLD_NOT_ACTIVE`            the hold is no longer `held`: it was already
  *                                released, sped up or cancelled.
+ * - `TRADING_OFF`                one side of a swap, fill or market match has
+ *                                "This account can trade" turned off. The
+ *                                message names the party: it may be the other one.
+ * - `TRADING_OWNER_KEY_REQUIRED` turning trading on or off needs the
+ *                                identity's owner key, both ways.
+ * - `TRADING_NOT_PENDING`        there is no pending turn-on (left) to cancel.
+ * - `PROTECTED_FEE_TOO_HIGH`     new-recipient protection is on and the
+ *                                tenancy's fee is more than 3% of this payment.
+ * - `PROTECTED_FEE_LIMIT`        new-recipient protection is on and the day's
+ *                                tenancy fees on this asset reached 3% of its
+ *                                balance. The message names when the day began.
  * - `PLAN_LIMIT`                 an off-ledger plan cap refused a create
  *                                (invoice, resting order): the server's
  *                                `plan_limit` body, whose facts
@@ -183,6 +194,12 @@ export type VarnirErrorCode =
   | 'HOLD_SPEEDUP_LOCKED'
   | 'HOLD_OWNER_KEY_REQUIRED'
   | 'HOLD_NOT_ACTIVE'
+  // "This account can trade" and the protected account's fee limits. TypeScript SDK only for now.
+  | 'TRADING_OFF'
+  | 'TRADING_OWNER_KEY_REQUIRED'
+  | 'TRADING_NOT_PENDING'
+  | 'PROTECTED_FEE_TOO_HIGH'
+  | 'PROTECTED_FEE_LIMIT'
   | 'PLAN_LIMIT'
   | 'OUTCOME_UNKNOWN'
   // Wallet check (`checkWallet` and its companions; wallet-check.ts). Thrown
@@ -421,6 +438,12 @@ export function classifyRejectionMessage(message: string): VarnirErrorCode {
   // INSUFFICIENT_NATIVE_FOR_FEE: Varnir.CryptoTransfer userGasPlan and the tenant gateway's 409 both lead with the
   // code. Before INSUFFICIENT_BALANCE, whose "not enough" wording it shares.
   if (m.includes('insufficient_native_for_fee')) return 'INSUFFICIENT_NATIVE_FOR_FEE';
+
+  // The trading switch and the protected account's fee limits lead with their code. Before the hold's, whose owner-key
+  // wording they share.
+  for (const code of ['TRADING_OFF', 'TRADING_OWNER_KEY_REQUIRED', 'TRADING_NOT_PENDING', 'PROTECTED_FEE_TOO_HIGH', 'PROTECTED_FEE_LIMIT'] as const) {
+    if (m.includes(`${code.toLowerCase()}:`)) return code;
+  }
 
   // The new-recipient hold. Before ALREADY_SETTLED ("hold already cancelled"
   // would otherwise land in its `already cancel` match) and before NOT_OWNER
