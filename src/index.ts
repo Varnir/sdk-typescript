@@ -432,7 +432,7 @@ export type {VerifyWebhookSignatureOptions, WebhookHeaders} from './webhooks.js'
  * A direct-to-node connection target ({protocol, host, port}) - identical
  * shape for both node-transport.ts's NodeTransport and web-transport.ts's
  * WebTransport, defined once here so a consumer that only needs the type
- * (e.g. wallet-mobile's ledger-nodes.ts, which builds a status URL from
+ * (e.g. the wallet's ledger-nodes.ts, which builds a status URL from
  * one but never constructs either transport) can `import type` it from
  * the main package without pulling in either platform-specific SDK. Real
  * NodeTransport/WebTransport are NOT exported from here - see

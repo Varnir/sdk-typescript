@@ -2,7 +2,7 @@
 // this file - that one needed deep imports to dodge a top-level crash in
 // Metro (React Native's bundler) caused by the SDK's `events.js`. This
 // file only ever runs in real Node.js (minigate, scanner-web's server-side
-// API routes) - wallet-mobile now uses web-transport.ts's WebTransport
+// API routes) - the phone wallet uses web-transport.ts's WebTransport
 // instead (see that file's own doc comment for why), so nothing here needs
 // to be Metro-safe any more.
 import {Connection, KeyHandler, TransactionHandler, KeyType} from '@activeledger/sdk-node';

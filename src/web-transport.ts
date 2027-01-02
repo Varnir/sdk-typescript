@@ -1,6 +1,6 @@
 // @activeledger/sdk-web signs via @noble/curves (pure JS, no native/WebCrypto
 // dependency) instead of node:crypto, so this - unlike the old
-// @activeledger/sdk-based NodeTransport wallet-mobile used to import - needs
+// @activeledger/sdk-based NodeTransport the phone wallet used to import - needs
 // no Node core-module polyfills (crypto, stream, process, events, assert,
 // constants, util) or custom Metro resolver to run under React Native. See
 // this package's README for the polyfill stack this replaced.
@@ -93,8 +93,7 @@ export class WebTransport {
  * PEM. See @activeledger/sdk-core's own interfaces.ts.
  *
  * `publicKeyHex` must be the COMPRESSED form (33 bytes) - what
- * wallet-mobile's own `secp256k1.getPublicKey(priv, true)` already
- * produces.
+ * `secp256k1.getPublicKey(priv, true)` produces.
  */
 export function importEllipticCurveKey(
   name: string,

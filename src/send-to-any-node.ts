@@ -14,7 +14,7 @@
 /**
  * A chain node to POST to: either a base URL, or the {protocol, host, port}
  * shape `NodeTarget` already uses. Both, because the SDK's own config holds
- * base-URL strings while scanner-web and wallet-mobile hold targets built
+ * base-URL strings while scanner-web and the phone wallet hold targets built
  * from env vars - and neither should have to convert at the call site.
  */
 import {VarnirError, classifyRejectionMessage} from './errors.js';

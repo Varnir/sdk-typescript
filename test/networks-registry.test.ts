@@ -28,7 +28,7 @@ test('the chain table agrees with the registry on every shared fact', () => {
   }
 });
 
-test('the registry is re-exported for wallet-mobile', () => {
+test('the registry is re-exported for the phone wallet', () => {
   assert.equal(tryNetworkFacts('tBNB')?.chainId, 97);
   assert.equal(tryNetworkFacts('nonsense'), null);
 });

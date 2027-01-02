@@ -18,7 +18,7 @@ export interface ChainClientOptions {
  * only imports the other, regardless of the bundler's own tree-shaking -
  * previously (single `@activeledger/sdk`, statically imported here
  * unconditionally) that guarantee depended entirely on the bundler, which
- * is exactly what forced wallet-mobile's old polyfill stack into
+ * is exactly what forced the phone wallet's old polyfill stack into
  * existence for code it never even used NodeTransport's Node-only half of.
  */
 export class ChainClient {

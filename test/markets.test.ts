@@ -746,3 +746,35 @@ test('review 6: a tenantId that is not the gateway tenant is said plainly', asyn
     net3.restore();
   }
 });
+
+test('getOrderStatus: a gateway that hangs does not hold up the one that knows; not-present needs an answer', async (t) => {
+  const realFetch = globalThis.fetch;
+  let aborted = 0;
+  const hang = (init?: RequestInit) =>
+    new Promise<Response>((_, fail) => init!.signal!.addEventListener('abort', () => (aborted++, fail(new Error('aborted')))));
+  const client = new VarnirClient({privateKeyHex: F.privateKey, identity: F.maker, endpoints: {gateways: ['https://a.test', 'https://b.test', 'https://c.test'], ledgerNodes: NODES}});
+  const answers = (by: Record<string, unknown>) => {
+    globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+      const body = by[new URL(String(url)).host[0]!];
+      return body ? Response.json(body) : hang(init);
+    }) as typeof fetch;
+  };
+  t.after(() => void (globalThis.fetch = realFetch));
+  const timed = async <T>(run: Promise<T>): Promise<[T, number]> => {
+    const from = Date.now();
+    return [await run, Date.now() - from];
+  };
+  answers({b: {status: 'ok', state: 'resting', filledWant: '5'}});
+  const [resting, took] = await timed(client.getOrderStatus('a'.repeat(64)));
+  assert.equal(resting.state, 'resting');
+  assert.ok(took < 3_000, `${took} ms`);
+  assert.equal(aborted, 1);
+  answers({b: {status: 'ok', state: 'not-present'}, c: {status: 'ok', state: 'not-present'}});
+  const [gone, waited] = await timed(client.getOrderStatus('a'.repeat(64)));
+  assert.equal(gone.state, 'not-present');
+  assert.ok(waited < 8_000, `${waited} ms`);
+  answers({});
+  const [error, last] = await timed(client.getOrderStatus('a'.repeat(64)).catch((e: unknown) => e as VarnirError));
+  assert.equal((error as VarnirError).code, 'NODE_UNREACHABLE');
+  assert.ok(last < 10_000, `${last} ms`);
+});

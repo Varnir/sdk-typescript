@@ -851,27 +851,66 @@ export class VarnirMarkets {
   }
 }
 
-/** `POST /order/status` across the gateways: the first that knows the order answers (shared with VarnirClient.getOrderStatus). */
-export async function orderStatusFromGateways(gateways: readonly string[], orderHash: string): Promise<MarketOrderStatus & {filledWant?: string}> {
+/** How long one gateway may take over `/order/status`, and how long it is waited for before the next is asked too. */
+const ORDER_STATUS_TIMEOUT_MS = 6_000;
+const ORDER_STATUS_NEXT_MS = 1_000;
+
+type OrderStanding = MarketOrderStatus & {filledWant?: string};
+
+async function askOrderStatus(gateway: string, orderHash: string, signal: AbortSignal): Promise<OrderStanding | null> {
+  const res = await fetch(`${gateway.replace(/\/$/, '')}/order/status`, {method: 'POST', headers: {'content-type': 'text/plain'}, body: JSON.stringify({orderHash}), signal});
+  const body: any = await res.json().catch(() => null);
+  if (!body || body.status !== 'ok') return null;
+  if (body.state === 'refused') return {state: 'refused', reason: String(body.reason ?? ''), at: num(body.at)};
+  if (body.state === 'resting') {
+    return body.filledWant !== undefined ? {state: 'resting', filledShares: '0', filledWant: raw(body.filledWant) ?? '0'} : {state: 'resting', filledShares: raw(body.filledShares) ?? '0'};
+  }
+  return {state: 'not-present'};
+}
+
+/**
+ * `POST /order/status` across the gateways: the first that knows the order answers (shared with VarnirClient.getOrderStatus).
+ * They are asked in turn, but one that is slow does not hold up the rest: the next is asked as well after a second.
+ */
+export async function orderStatusFromGateways(gateways: readonly string[], orderHash: string): Promise<OrderStanding> {
   requireHex64('orderHash', orderHash);
   let answered = false;
-  for (const g of gateways) {
+  let known: OrderStanding | null = null;
+  let found!: () => void;
+  const whenKnown = new Promise<void>((resolve) => (found = resolve));
+  const controllers: AbortController[] = [];
+  const ask = async (gateway: string) => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10_000);
+    controllers.push(controller);
+    const timer = setTimeout(() => controller.abort(), ORDER_STATUS_TIMEOUT_MS);
     try {
-      const res = await fetch(`${g.replace(/\/$/, '')}/order/status`, {method: 'POST', headers: {'content-type': 'text/plain'}, body: JSON.stringify({orderHash}), signal: controller.signal});
-      const body: any = await res.json().catch(() => null);
-      if (!body || body.status !== 'ok') continue;
+      const standing = await askOrderStatus(gateway, orderHash, controller.signal);
+      if (!standing) return;
       answered = true;
-      if (body.state === 'refused') return {state: 'refused', reason: String(body.reason ?? ''), at: num(body.at)};
-      if (body.state === 'resting') {
-        return body.filledWant !== undefined ? {state: 'resting', filledShares: '0', filledWant: raw(body.filledWant) ?? '0'} : {state: 'resting', filledShares: raw(body.filledShares) ?? '0'};
-      }
+      if (standing.state === 'not-present') return;
+      known ??= standing;
+      found();
     } catch {
       // the next gateway
     } finally {
       clearTimeout(timer);
     }
+  };
+  try {
+    const asked: Promise<void>[] = [];
+    for (const gateway of gateways) {
+      const one = ask(gateway);
+      asked.push(one);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const slow = new Promise<void>((resolve) => (timer = setTimeout(resolve, ORDER_STATUS_NEXT_MS)));
+      await Promise.race([one, whenKnown, slow]);
+      clearTimeout(timer);
+      if (known) return known;
+    }
+    await Promise.race([Promise.all(asked), whenKnown]);
+    if (known) return known;
+  } finally {
+    for (const controller of controllers) controller.abort();
   }
   if (!answered) throw new VarnirError('NODE_UNREACHABLE', 'No gateway answered /order/status.');
   return {state: 'not-present'};

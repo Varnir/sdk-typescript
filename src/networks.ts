@@ -292,7 +292,7 @@ export function chainFromLedgerCode(ledgerCode: string): VarnirChainInput | null
 /**
  * The single source of truth for network-code conversion now lives in the
  * zero-dependency `@varnir/network-codes` package and is re-exported here so
- * existing consumers (scanner-web, wallet-mobile, playground, examples) that
+ * existing consumers (scanner-web, the wallets, playground, examples) that
  * import `toCanonical`/`toLedgerCode` FROM chain-client keep working unchanged.
  *
  * It was moved out of this file because minigate and l1-relay cannot import
@@ -308,7 +308,7 @@ export {toCanonical, toLedgerCode} from '@varnir/network-codes';
 /**
  * The network registry (per-network facts: chain id, decimals, explorer,
  * confirmations, gas, RPCs, credits), re-exported for the same consumers.
- * wallet-mobile reaches it through here because Metro already resolves this
+ * The phone wallet reaches it through here because Metro already resolves this
  * package.
  */
 export {

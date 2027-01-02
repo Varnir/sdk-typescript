@@ -4,6 +4,11 @@ All notable changes to `@varnir/chain-client`.
 
 ## Unreleased
 
+### Fixed: `getOrderStatus` no longer waits on a gateway that hangs (2027-01-01)
+
+The gateways are still asked in turn, but when one has not answered after a second the next is asked as well, and each has 6
+seconds instead of 10. One hanging gateway used to hold the whole read for 10 seconds.
+
 ### Added: "This account can trade" (2027-01-01)
 
 - `getTrading(identity?)`: whether an account can trade right now, and the time of a pending turn-on.
